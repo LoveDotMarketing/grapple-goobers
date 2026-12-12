@@ -52,8 +52,16 @@ At the end of each round everyone votes 💾 or 🗑️. If more people say save
 
 ## Playing with friends over the internet
 
-The server is a plain Node.js app (`npm start`, listens on `PORT`), so it can be hosted on any
-Node host. Then everyone just opens the web address - nobody installs anything.
+The game is hosted at **https://fps.love.marketing** - everyone just opens that address, nobody
+installs anything. Everyone who opens it lands in the same lobby (up to 16 players); the first
+person in is the host.
+
+- Hosting: Railway project `grapple-goobers`, service `game`, built from the GitHub repo
+  `LoveDotMarketing/grapple-goobers` (branch `main`). Saved maps live on a Railway volume
+  mounted at `/data` (`DATA_DIR=/data`).
+- To update the online game: commit, `git push`, then redeploy the `game` service in Railway.
+- The online game and the `Start Game.bat` game on your PC are separate: each has its own
+  lobby and its own saved maps.
 
 ## For tinkerers
 
