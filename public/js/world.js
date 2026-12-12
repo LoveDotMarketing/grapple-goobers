@@ -57,9 +57,12 @@ export function buildWorldMesh(map, world) {
   const keep = o => { trash.push(o); return o; };
   const lit = newArr(), glow = newArr();
 
+  const ranges = []; // for each box: [which mesh, first corner, how many corners] so it can be hidden if it gets blown up
   map.boxes.forEach((b, i) => {
     const k = 0.93 + ((i * 2654435761 >>> 0) % 1000) / 1000 * 0.14;
-    pushBox((b.f & 2) ? glow : lit, b, (b.f & 2) ? 1 : k);
+    const A = (b.f & 2) ? glow : lit, v0 = A.pos.length / 3;
+    pushBox(A, b, (b.f & 2) ? 1 : k);
+    ranges.push([A === glow ? 1 : 0, v0, A.pos.length / 3 - v0]);
   });
 
   // hills
@@ -84,10 +87,11 @@ export function buildWorldMesh(map, world) {
 
   const tex = gridTexture();
   const litMat = keep(new THREE.MeshLambertMaterial({ vertexColors: true, map: tex }));
-  const mesh = new THREE.Mesh(keep(toGeo(lit)), litMat);
+  const litGeo = keep(toGeo(lit)), glowGeo = glow.idx.length ? keep(toGeo(glow)) : null;
+  const mesh = new THREE.Mesh(litGeo, litMat);
   mesh.castShadow = true; mesh.receiveShadow = true;
   group.add(mesh);
-  if (glow.idx.length) group.add(new THREE.Mesh(keep(toGeo(glow)), keep(new THREE.MeshBasicMaterial({ vertexColors: true }))));
+  if (glowGeo) group.add(new THREE.Mesh(glowGeo, keep(new THREE.MeshBasicMaterial({ vertexColors: true }))));
 
   // ground
   const size = map.half * 2 + 3, gtex = keep(tex.clone());
@@ -138,6 +142,14 @@ export function buildWorldMesh(map, world) {
   return {
     group, sky,
     update(t) { clouds.position.x = (t * 1.5) % 120; },
+    // make box i of map.boxes vanish (its corners are all pulled to one far-away point)
+    hide(i) {
+      const r = ranges[i], geo = r && (r[0] ? glowGeo : litGeo);
+      if (!geo) return;
+      const p = geo.attributes.position;
+      for (let k = 0; k < r[2]; k++) p.setXYZ(r[1] + k, 0, -500, 0);
+      p.needsUpdate = true;
+    },
     dispose() { for (const o of trash) o.dispose(); clouds.dispose(); },
   };
 }
@@ -160,6 +172,7 @@ function iconTexture(icon, color) {
   return t;
 }
 const padGeo = new THREE.CylinderGeometry(0.75, 0.75, 0.06, 20);
+const beaconGeo = new THREE.CylinderGeometry(0.16, 0.42, 16, 10, 1, true).translate(0, 8, 0);
 
 // p: { k: 'g' | 'b', t: type, x, y, z, on }
 export function makePickup(p) {
@@ -169,6 +182,11 @@ export function makePickup(p) {
   pad.position.y = -0.1;
   const item = new THREE.Group(); item.position.y = 0.75;
   g.add(pad, item);
+  let beacon = null;
+  if (p.k === 'g') {
+    beacon = new THREE.Mesh(beaconGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    g.add(beacon);
+  }
   const obj = {
     g, item, pad, p,
     setType(t) {
@@ -176,7 +194,7 @@ export function makePickup(p) {
       item.clear();
       if (p.k === 'g') {
         const gun = buildGun(t); gun.scale.setScalar(2.3); gun.position.z = 0.2; item.add(gun);
-        pad.material.color.setHex(WEAPONS[t].color);
+        pad.material.color.setHex(WEAPONS[t].color); beacon.material.color.setHex(WEAPONS[t].color);
       } else {
         const B = BOOSTS[t];
         const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: iconTexture(B.icon, B.color) }));
@@ -186,7 +204,7 @@ export function makePickup(p) {
     },
     setOn(on) { p.on = on; g.visible = on; },
     update(t) { item.rotation.y = t * 2; item.position.y = 0.75 + Math.sin(t * 3 + p.x) * 0.12; },
-    dispose() { pad.material.dispose(); },
+    dispose() { pad.material.dispose(); if (beacon) beacon.material.dispose(); },
   };
   obj.setType(p.t); obj.setOn(p.on);
   return obj;

@@ -10,6 +10,7 @@ import { generateMap } from './shared/mapgen.js';
 import { World, stepProjectile, rayBox, PR, PH, EYE } from './shared/physics.js';
 import { WEAPONS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
 import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
+import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -19,6 +20,9 @@ const MAX_HUMANS = 16;  // players per room
 const MAX_ROOMS = 40;   // rooms at once (keeps a public server from being flooded)
 const MAX_SAVED = 200;  // saved maps kept on disk
 const MAX_SOCKETS = 400;
+const BOSS_EVERY = Number(process.env.BOSS_EVERY) || 3; // a monster round every this many rounds
+const TEST_FX = process.env.TEST_FX || null;           // for testing: give round 1 a twist ('bonus' or 'minis')
+const BREAK_REACH = 2.3;                               // an explosion breaks things this close to it (metres)
 fs.mkdirSync(MAPS, { recursive: true });
 
 // ---------------- static files ----------------
@@ -57,11 +61,13 @@ function newRoom(code, open) {
   return {
     code,
     phase: 'lobby', // lobby | playing | vote | results | final
-    settings: { open, map: 'random', size: 'medium', guns: 'random', bots: 3, skill: 'easy', rounds: 5, minutes: 3 },
+    settings: { open, map: 'random', size: 'medium', guns: 'random', bots: 3, skill: 'easy', rounds: 5, minutes: 3, monsters: true },
     ents: new Map(), nextId: 1, hostId: 0,
     round: 0, map: null, world: null, nav: null, savedId: null,
     pickups: [], projs: [], nextProj: 1, roundGun: -1,
     endsAt: 0, warmUntil: 0, phaseUntil: 0, votes: new Map(), voteOpen: false, snapAcc: 0,
+    // monster rounds: mode is 'pvp' or 'boss'; fx is this round's twist ('bonus' guns or 'minis'), pendingFx the next one's
+    mode: 'pvp', mobs: [], nextMob: 10001, fx: null, pendingFx: null, bossRes: null, bossName: '', skips: new Set(),
   };
 }
 // No vowels, so a random code can never spell a word.
@@ -116,11 +122,11 @@ function makeEnt(name, look, bot, ws) {
     id: G.nextId++, name, look, bot, ws,
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, onGround: false, grapple: null, grappleT: 0,
     hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0],
-    kills: 0, deaths: 0, wins: 0, total: 0, respawnAt: 0, safeUntil: 0, lastFire: 0, nextFire: 0, ai: null,
+    kills: 0, deaths: 0, wins: 0, total: 0, dmg: 0, respawnAt: 0, safeUntil: 0, lastFire: 0, nextFire: 0, ai: null,
   };
 }
-const roster = () => ({ t: 'roster', host: G.hostId, list: [...G.ents.values()].map(e => ({ id: e.id, name: e.name, look: e.look, bot: e.bot, kills: e.kills, deaths: e.deaths, wins: e.wins, total: e.total })) });
-const scores = () => ({ t: 'score', s: [...G.ents.values()].map(e => [e.id, e.kills, e.deaths, e.wins, e.total]) });
+const roster = () => ({ t: 'roster', host: G.hostId, list: [...G.ents.values()].map(e => ({ id: e.id, name: e.name, look: e.look, bot: e.bot, kills: e.kills, deaths: e.deaths, wins: e.wins, total: e.total, dmg: e.dmg })) });
+const scores = () => ({ t: 'score', s: [...G.ents.values()].map(e => [e.id, e.kills, e.deaths, e.wins, e.total, e.dmg]) });
 
 function lanUrls() {
   const out = [];
@@ -133,7 +139,9 @@ function lanUrls() {
 // ---------------- spawning ----------------
 function resetForSpawn(e) {
   e.hp = MAX_HP; e.alive = true; e.grapple = null; e.grappleT = 0; e.vx = e.vy = e.vz = 0; e.onGround = false; e.boosts = [0, 0, 0];
-  if (G.roundGun >= 0) { e.inv = 1 << G.roundGun; e.cur = G.roundGun; } else { e.inv = 1; e.cur = 0; }
+  if (G.mode === 'boss') { e.inv = 15; e.cur = 2; } // everybody gets every gun to fight the giant
+  else if (G.roundGun >= 0) { e.inv = G.fx === 'bonus' ? 15 : 1 << G.roundGun; e.cur = G.roundGun; }
+  else { const g = 1 + rand(3); e.inv = 1 | (1 << g); e.cur = g; } // the Pew Pew plus one random bigger gun
   e.safeUntil = Date.now() + 2000; e.pitch = 0;
   if (e.ai) initBot(e);
 }
@@ -151,13 +159,13 @@ const spawnMsg = e => ({ t: 'spawn', id: e.id, x: e.x, y: e.y, z: e.z, yaw: e.ya
 // ---------------- rounds ----------------
 function buildPickups() {
   G.pickups = [];
-  const m = G.map, s = G.settings;
+  const m = G.map, s = G.settings, bonus = G.fx === 'bonus'; // a bonus round has guns and boosts everywhere
   if (s.guns !== 'roulette') {
     let spots = m.gunSpots.slice();
-    if (s.guns === 'random') { shuffle(spots); spots = spots.slice(0, Math.max(3, Math.ceil(spots.length * 0.7))); }
+    if (s.guns === 'random') shuffle(spots);
     for (const g of spots) G.pickups.push({ k: 'g', t: s.guns === 'random' ? 1 + rand(3) : g.w, x: g.x, y: g.y, z: g.z, on: true, at: 0 });
   }
-  const bs = shuffle(m.boostSpots.slice()).slice(0, Math.max(3, Math.round(m.boostSpots.length * 0.25)));
+  const bs = shuffle(m.boostSpots.slice()).slice(0, Math.max(3, Math.round(m.boostSpots.length * (bonus ? 0.5 : 0.25))));
   for (const b of bs) G.pickups.push({ k: 'b', t: rand(3), x: b.x, y: b.y, z: b.z, on: true, at: 0 });
 }
 
@@ -165,6 +173,7 @@ function roundMsg(e) {
   const now = Date.now();
   return {
     t: 'round', n: G.round, of: G.settings.rounds, map: G.map, guns: G.settings.guns, gun: G.roundGun, saved: !!G.savedId,
+    gone: G.gone, mode: G.mode, fx: G.fx, boss: G.mode === 'boss' && G.mobs[0] ? G.mobs[0].kind : -1,
     ms: Math.max(0, G.endsAt - now), warm: Math.max(0, G.warmUntil - now),
     pickups: G.pickups.map(p => [p.k, p.t, p.x, p.y, p.z, p.on ? 1 : 0]),
     you: { x: e.x, y: e.y, z: e.z, yaw: e.yaw, inv: e.inv, cur: e.cur },
@@ -184,7 +193,7 @@ function syncBots() {
 function startMatch() {
   for (const e of G.ents.values()) { e.wins = 0; e.total = 0; }
   syncBots();
-  G.round = 0; G.roundGun = -1;
+  G.round = 0; G.roundGun = -1; G.pendingFx = null;
   nextRound();
 }
 
@@ -204,30 +213,56 @@ function nextRound() {
     map = generateMap((Math.random() * 4294967296) >>> 0, size);
   }
   G.map = map; G.world = new World(map); G.nav = new NavGrid(G.world);
+  // which boxes an explosion can break: small solid bits (wall pieces, crates, cars, stairs, beams), not the ground or big slabs
+  G.gone = []; G.navDirty = 0;
+  G.breakable = [];
+  map.boxes.forEach((b, i) => {
+    if (b.f & 1) return;
+    const w = b.x1 - b.x0, h = b.y1 - b.y0, d = b.z1 - b.z0;
+    if (b.y1 > 0.45 && Math.max(w, d) <= 10 && h <= 5 && w * h * d <= 40) G.breakable.push(i);
+  });
   if (s.guns === 'roulette') { let g; do { g = rand(4); } while (g === G.roundGun); G.roundGun = g; } else G.roundGun = -1;
+  // every 3rd round is a monster round; the round after one gets a twist that depends on how it went
+  G.mode = s.monsters && G.round % BOSS_EVERY === 0 ? 'boss' : 'pvp';
+  G.fx = G.mode === 'pvp' ? G.pendingFx : null; G.pendingFx = null;
+  if (TEST_FX && G.round === 1 && G.mode === 'pvp') G.fx = TEST_FX;
+  G.mobs = []; G.bossRes = null; G.skips = new Set();
   buildPickups();
   G.projs = []; G.votes = new Map();
   const now = Date.now();
   G.warmUntil = now + 4000; G.endsAt = G.warmUntil + s.minutes * 60000;
   G.phase = 'playing';
-  for (const e of G.ents.values()) { e.alive = false; e.kills = 0; e.deaths = 0; }
+  for (const e of G.ents.values()) { e.alive = false; e.kills = 0; e.deaths = 0; e.dmg = 0; }
   for (const e of G.ents.values()) { resetForSpawn(e); placeAtSpawn(e); e.safeUntil = G.warmUntil + 1500; }
+  if (G.mode === 'boss') G.bossName = spawnBoss(G).name;
+  else if (G.fx === 'minis') spawnMinis(G);
   cast(roster());
   for (const e of G.ents.values()) if (e.ws) send(e.ws, roundMsg(e));
-  console.log(`Round ${G.round}/${s.rounds}: "${map.name}" (${map.size}, ${map.boxes.length} boxes)`);
+  console.log(`Round ${G.round}/${s.rounds}: "${map.name}" (${map.size}, ${map.boxes.length} boxes)${G.mode === 'boss' ? ' MONSTER ROUND: ' + G.bossName : G.fx ? ' twist: ' + G.fx : ''}`);
 }
 
 function endRound() {
-  const list = [...G.ents.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-  const top = list.length ? list[0].kills : 0;
-  const winners = top > 0 ? list.filter(e => e.kills === top) : [];
+  let winners, boss = null;
+  if (G.mode === 'boss') {
+    // won = the giant was beaten in time. The round goes to whoever hurt it the most.
+    const res = G.bossRes || 'lost', last = G.round >= G.settings.rounds;
+    const list = [...G.ents.values()].sort((a, b) => b.dmg - a.dmg);
+    const top = list.length ? list[0].dmg : 0;
+    winners = res === 'won' && top > 0 ? list.filter(e => e.dmg === top) : [];
+    G.pendingFx = last ? null : res === 'won' ? 'bonus' : res === 'lost' ? 'minis' : null;
+    boss = { res, name: G.bossName, next: G.pendingFx };
+  } else {
+    const list = [...G.ents.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    const top = list.length ? list[0].kills : 0;
+    winners = top > 0 ? list.filter(e => e.kills === top) : [];
+  }
   for (const e of winners) e.wins++;
   for (const e of G.ents.values()) { e.alive = false; e.grapple = null; }
-  G.projs = [];
+  G.projs = []; G.mobs = [];
   G.voteOpen = !G.savedId; G.votes = new Map();
   G.phase = 'vote'; G.phaseUntil = Date.now() + (G.voteOpen ? 15000 : 8000);
   cast(scores());
-  cast({ t: 'roundEnd', n: G.round, of: G.settings.rounds, winners: winners.map(e => e.id), canVote: G.voteOpen, ms: G.phaseUntil - Date.now(), last: G.round >= G.settings.rounds, name: G.map.name });
+  cast({ t: 'roundEnd', n: G.round, of: G.settings.rounds, winners: winners.map(e => e.id), canVote: G.voteOpen, ms: G.phaseUntil - Date.now(), last: G.round >= G.settings.rounds, name: G.map.name, boss });
 }
 
 function tally() { let yes = 0, no = 0; for (const v of G.votes.values()) v ? yes++ : no++; return { yes, no }; }
@@ -272,6 +307,7 @@ function toLobby() {
 // ---------------- combat ----------------
 function damage(e, byId, amt, w) {
   if (!e || !e.alive || G.phase !== 'playing') return;
+  if (G.mode === 'boss' && byId !== e.id && G.ents.has(byId)) return; // in a monster round everyone is on the same team
   const now = Date.now();
   if (now < e.safeUntil) return;
   amt = Math.round(amt);
@@ -297,6 +333,14 @@ function spawnProj(owner, w, o, d) {
 function explode(p) {
   const W = WEAPONS[p.w];
   cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by });
+  // smash whatever small bits of the map are right next to the blast
+  const bust = [], B = G.map.boxes;
+  for (const i of G.breakable) {
+    const b = B[i];
+    const cx = Math.max(b.x0, Math.min(b.x1, p.x)), cy = Math.max(b.y0, Math.min(b.y1, p.y)), cz = Math.max(b.z0, Math.min(b.z1, p.z));
+    if (Math.hypot(cx - p.x, cy - p.y, cz - p.z) < BREAK_REACH && G.world.removeBox(i)) bust.push(i);
+  }
+  if (bust.length) { G.gone.push(...bust); G.navDirty = Date.now(); cast({ t: 'bust', i: bust }); }
   const owner = G.ents.get(p.by); // a bot's rockets and grenades hit as softly as its difficulty says
   const botMul = owner && owner.bot ? (SKILLS[G.settings.skill] || SKILLS.normal).dmg : 1;
   for (const e of [...G.ents.values()]) {
@@ -307,6 +351,12 @@ function explode(p) {
     const k = 1 - d / W.radius;
     if (e.bot) { const inv = 1 / (d || 1); e.vx += dx * inv * k * 14; e.vy += dy * inv * k * 14 + k * 5; e.vz += dz * inv * k * 14; e.onGround = false; }
     damage(e, p.by, Math.max(8, W.dmg * Math.pow(k, 0.8)) * (e.id === p.by ? 0.35 : botMul), p.w);
+  }
+  for (const m of G.mobs) { // monsters are big, so measure to the nearest point of their body
+    if (!m.alive) continue;
+    const cx = Math.max(m.x - m.r, Math.min(m.x + m.r, p.x)), cy = Math.max(m.y, Math.min(m.y + m.h, p.y)), cz = Math.max(m.z - m.r, Math.min(m.z + m.r, p.z));
+    const d = Math.hypot(cx - p.x, cy - p.y, cz - p.z);
+    if (d < W.radius) hurtMob(G, m, p.by, Math.max(8, W.dmg * Math.pow(1 - d / W.radius, 0.8)) * botMul, p.w, mobApi);
   }
 }
 
@@ -323,6 +373,11 @@ function stepProjs(dt) {
       for (const e of G.ents.values()) {
         if (!e.alive || e.id === p.by) continue;
         const t = rayBox(px, py, pz, dx / len, dy / len, dz / len, e.x - PR - 0.15, e.y - 0.1, e.z - PR - 0.15, e.x + PR + 0.15, e.y + PH + 0.1, e.z + PR + 0.15);
+        if (t >= 0 && t < bt) { bt = t; found = true; }
+      }
+      for (const m of G.mobs) {
+        if (!m.alive) continue;
+        const t = rayBox(px, py, pz, dx / len, dy / len, dz / len, m.x - m.r, m.y, m.z - m.r, m.x + m.r, m.y + m.h, m.z + m.r);
         if (t >= 0 && t < bt) { bt = t; found = true; }
       }
       if (found) { p.x = px + dx / len * bt; p.y = py + dy / len * bt; p.z = pz + dz / len * bt; boom = true; }
@@ -353,13 +408,23 @@ function botFire(b, sk, now) {
       const t = rayBox(ox, oy, oz, d[0], d[1], d[2], e.x - PR, e.y, e.z - PR, e.x + PR, e.y + PH, e.z + PR);
       if (t >= 0 && t < tb) { tb = t; he = e; }
     }
+    for (const m of G.mobs) {
+      if (!m.alive) continue;
+      const t = rayBox(ox, oy, oz, d[0], d[1], d[2], m.x - m.r, m.y, m.z - m.r, m.x + m.r, m.y + m.h, m.z + m.r);
+      if (t >= 0 && t < tb) { tb = t; he = m; }
+    }
     ends.push([r2(ox + d[0] * tb), r2(oy + d[1] * tb), r2(oz + d[2] * tb)]);
     if (he) hits.set(he, (hits.get(he) || 0) + W.dmg * sk.dmg);
   }
   cast({ t: 'shot', id: b.id, w: b.cur, o: [r2(ox), r2(oy), r2(oz)], e: ends });
-  for (const [e, d] of hits) damage(e, b.id, d, b.cur);
+  for (const [e, d] of hits) { if (e.mob) hurtMob(G, e, b.id, d, b.cur, mobApi); else damage(e, b.id, d, b.cur); }
 }
 const botApi = { botFire };
+// what the monster code may call back into
+const mobApi = {
+  cast, damage, scores,
+  onBossDead() { G.bossRes = 'won'; G.endsAt = Math.min(G.endsAt, Date.now() + 3500); }, // a moment to celebrate, then the round ends
+};
 
 function doPickups(now) {
   for (let i = 0; i < G.pickups.length; i++) {
@@ -378,11 +443,11 @@ function doPickups(now) {
       if (dx * dx + dz * dz > 1.7 || Math.abs(dy) > 1.8) continue;
       if (p.k === 'g') {
         if (e.inv & (1 << p.t)) continue;
-        e.inv |= 1 << p.t; e.cur = p.t; p.on = false; p.at = now + 12000;
+        e.inv |= 1 << p.t; e.cur = p.t; p.on = false; p.at = now + (G.fx === 'bonus' ? 3000 : 6000);
         cast({ t: 'pick', i, id: e.id, k: 'g', w: p.t, inv: e.inv });
       } else {
         const ms = BOOSTS[p.t].dur * 1000;
-        e.boosts[p.t] = now + ms; p.on = false; p.at = now + 18000;
+        e.boosts[p.t] = now + ms; p.on = false; p.at = now + (G.fx === 'bonus' ? 8000 : 18000);
         cast({ t: 'pick', i, id: e.id, k: 'b', b: p.t, ms });
       }
       break;
@@ -414,6 +479,9 @@ function tickRoom(now, dt) {
         try { updateBot(e, G, dt, now, live, botApi); } catch (err) { console.error('bot error', err); }
       }
     }
+    if (G.navDirty && now - G.navDirty > 1200) { G.nav = new NavGrid(G.world); G.navDirty = 0; } // bots learn about new holes in walls
+    if (G.mobs.length) updateMobs(G, dt, now, live, mobApi);
+    if (G.mode === 'boss' && now - (G.scoreAt || 0) > 2000) { G.scoreAt = now; cast(scores()); } // keep the monster-damage scoreboard fresh
     stepProjs(dt);
     doPickups(now);
     G.snapAcc += dt;
@@ -426,7 +494,7 @@ function tickRoom(now, dt) {
         const g = e.grapple;
         p.push([e.id, r2(e.x), r2(e.y), r2(e.z), r2(e.yaw), r2(e.pitch), e.hp, e.cur, fl, g ? r2(g.x) : 0, g ? r2(g.y) : 0, g ? r2(g.z) : 0]);
       }
-      cast({ t: 's', p });
+      cast(G.mobs.length ? { t: 's', p, m: mobSnap(G) } : { t: 's', p });
     }
     if (now >= G.endsAt) endRound();
   } else if (G.phase === 'vote') {
@@ -450,6 +518,7 @@ const cleanLook = l => {
 function applySettings(s) {
   const S = G.settings;
   if (typeof s.open === 'boolean') S.open = s.open;
+  if (typeof s.monsters === 'boolean') S.monsters = s.monsters;
   if (s.map === 'random' || s.map === 'shuffle' || SAVED.some(m => m.id === s.map)) S.map = s.map;
   if (['small', 'medium', 'large', 'random'].includes(s.size)) S.size = s.size;
   if (['random', 'fixed', 'roulette'].includes(s.guns)) S.guns = s.guns;
@@ -483,7 +552,7 @@ function leaveRoom(ws) {
   ws.ent = null; ws.room = null;
   if (!e || !room) return;
   G = room;
-  G.ents.delete(e.id); G.votes.delete(e.id);
+  G.ents.delete(e.id); G.votes.delete(e.id); G.skips.delete(e.id);
   const hs = humans();
   console.log(`${e.name} left room ${G.code} (${hs.length} player(s))`);
   if (!hs.length) { rooms.delete(G.code); return; } // an empty room closes
@@ -540,8 +609,10 @@ function onMessage(ws, m) {
       if (vec3(m.o) && Array.isArray(m.e)) cast({ t: 'shot', id: e.id, w: m.w, o: m.o.slice(0, 3), e: m.e.slice(0, 12).filter(vec3) }, e.id);
       if (Array.isArray(m.h)) for (const h of m.h.slice(0, 8)) {
         if (!Array.isArray(h) || !num(h[1])) continue;
-        const target = G.ents.get(h[0]);
-        if (target && target !== e) damage(target, e.id, Math.min(h[1], W.dmg * W.pellets * 1.6), m.w);
+        const target = G.ents.get(h[0]), dm = Math.min(h[1], W.dmg * W.pellets * 1.6);
+        if (target) { if (target !== e) damage(target, e.id, dm, m.w); continue; }
+        const mob = G.mobs.find(o => o.id === h[0]);
+        if (mob) hurtMob(G, mob, e.id, dm, m.w, mobApi);
       }
       break;
     }
@@ -560,6 +631,14 @@ function onMessage(ws, m) {
       G.votes.set(e.id, !!m.v);
       cast({ t: 'votes', ...tally() });
       if (humans().every(h => G.votes.has(h.id))) G.phaseUntil = Math.min(G.phaseUntil, now + 1500);
+      break;
+    }
+    case 'skip': { // vote to skip a monster round: more than half of the players must agree
+      if (G.phase !== 'playing' || G.mode !== 'boss' || G.bossRes) return;
+      G.skips.add(e.id);
+      const need = Math.floor(humans().length / 2) + 1;
+      cast({ t: 'skipv', n: G.skips.size, need });
+      if (G.skips.size >= need) { G.bossRes = 'skip'; endRound(); }
       break;
     }
     case 'set': {

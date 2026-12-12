@@ -1,7 +1,8 @@
 // Grapple Goobers - browser game client.
 import * as THREE from 'three';
 import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE } from '/shared/physics.js';
-import { WEAPONS, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP } from '/shared/constants.js';
+import { WEAPONS, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE } from '/shared/constants.js';
+import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { buildCharacter, animateCharacter, buildGun } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
 import { FX, CONFETTI } from './fx.js';
@@ -70,6 +71,8 @@ const S = {
   roundEnd: 0, warmEnd: 0, phaseEnd: 0, guns: 'random', roundGun: -1, locked: false, inRound: false,
   stepOff: 0, kick: 0, shake: 0, fov: 80, deathAt: null, respawnAt: 0, lastCount: -1, lastSec: -1,
   canVote: false, voted: false, scoresShown: false, lastSend: 0, frameNo: 0, last: false,
+  // monster rounds: mode is 'pvp' or 'boss', fx is this round's twist ('bonus' or 'minis')
+  mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
 };
 const me = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false, grapple: null, grappleT: 0, yaw: 0, pitch: 0,
@@ -80,7 +83,7 @@ window.__gg = { S, me, K, mouse }; // handy for debugging in the browser console
 
 const send = o => { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); };
 const r2 = v => Math.round(v * 100) / 100;
-const nameOf = id => { const p = S.roster.get(id); return p ? p.name : '???'; };
+const nameOf = id => { const p = S.roster.get(id); return p ? p.name : (S.mobNames.get(id) || '???'); };
 const volAt = (x, y, z) => { const d = Math.hypot(x - me.x, y - me.y, z - me.z); return Math.pow(clamp(1 - d / 95, 0, 1), 1.5); };
 
 // ---------------- title + lobby ----------------
@@ -126,6 +129,8 @@ function leaveCleanup() {
   S.roster.clear();
   for (const id of [...S.players.keys()]) removeRemote(id);
   me.alive = false; me.grapple = null; myRope.visible = false; mouse.l = mouse.r = false;
+  clearMobs();
+  if (myBody.rag) endRag(myBody);
   exitLock();
   for (const id of ['hud', 'lobby', 'roundEnd', 'final', 'pause', 'dead', 'scores']) UI.show(id, false);
 }
@@ -145,7 +150,7 @@ function loadMap(map) {
 
 function setViewGun(w) {
   vm.clear();
-  const g = buildGun(w); g.scale.setScalar(0.72);
+  const g = buildGun(w); g.scale.setScalar(w === 2 ? 0.56 : 0.72); // the rocket launcher is chunky: keep it out of the way
   g.traverse(o => { o.castShadow = false; });
   vm.add(g);
 }
@@ -159,6 +164,7 @@ function getRemote(id) {
   tag.position.y = 2.3; g.add(tag);
   g.visible = false; scene.add(g);
   r = { id, g, ud: g.userData, rope: makeRope(), x: 0, y: 0, z: 0, yaw: 0, pitch: 0, tx: 0, ty: 0, tz: 0, tyaw: 0, tpitch: 0, alive: false, fresh: true, cur: -1, grap: null, phase: 0, flags: 0, hp: MAX_HP };
+  r.tag = tag; r.rag = null;
   S.players.set(id, r);
   return r;
 }
@@ -172,6 +178,112 @@ function setRemoteGun(r, w) {
   r.cur = w;
   r.ud.gunMount.clear();
   if (w >= 0 && w < 4) { const g = buildGun(w); g.scale.setScalar(1.15); r.ud.gunMount.add(g); }
+}
+
+// ---------------- ragdolls ----------------
+// A bonked Goober goes flying: the body tumbles through the air, bounces, and flops down flat.
+const ragOff = new THREE.Vector3();
+const myBody = { g: null, ud: null, rag: null }; // your own body, seen from the bonk camera
+const posOf = id => id === S.id ? me : (S.players.get(id) || S.mobs.get(id) || null);
+function startRag(o, x, y, z, from, w) {
+  const power = w === 2 || w === 3 ? 12 : w === -1 ? 9 : 7; // explosions and laser eyes throw you further
+  let dx = from ? x - from.x : 0, dz = from ? z - from.z : 0;
+  const d = Math.hypot(dx, dz);
+  if (d < 0.05) { const a = Math.random() * Math.PI * 2; dx = Math.cos(a); dz = Math.sin(a); } else { dx /= d; dz /= d; }
+  o.rag = { x, y: y + 0.9, z, vx: dx * power, vy: power * 0.75 + 2, vz: dz * power, sx: (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 6), sz: (Math.random() - 0.5) * 10, t: 0, rest: false };
+}
+function stepRag(o, dt, t) {
+  const g = o.rag, W = S.world, rot = o.g.rotation;
+  g.t += dt;
+  if (!g.rest) {
+    g.vy -= 24 * dt;
+    const nx = g.x + g.vx * dt, nz = g.z + g.vz * dt;
+    if (W.hit(nx, g.y - 0.4, nz) >= 0) { g.vx *= -0.3; g.vz *= -0.3; } else { g.x = nx; g.z = nz; }
+    const h = g.vy <= 0 ? W.raycast(g.x, g.y, g.z, 0, -1, 0, 0.45 - g.vy * dt) : null;
+    if (h) {
+      g.y = h.y + 0.42;
+      if (g.vy < -5) { g.vy *= -0.35; g.vx *= 0.6; g.vz *= 0.6; g.sx *= 0.6; g.sz *= 0.6; }
+      else { g.rest = true; g.vx = g.vy = g.vz = 0; }
+    } else g.y += g.vy * dt;
+    if (g.y < -30 || g.t > 5) g.rest = true;
+    rot.x += g.sx * dt; rot.z += g.sz * dt;
+    animateCharacter(o.ud, 9, t * 16, t, 0);
+  } else {
+    // settle lying flat
+    const k = Math.min(1, dt * 10);
+    rot.x += ((Math.round(rot.x / Math.PI - 0.5) + 0.5) * Math.PI - rot.x) * k;
+    rot.z += (Math.round(rot.z / Math.PI) * Math.PI - rot.z) * k;
+    animateCharacter(o.ud, 0, 0, t, 0);
+  }
+  ragOff.set(0, 0.9, 0).applyEuler(rot);
+  o.g.position.set(g.x - ragOff.x, g.y - ragOff.y, g.z - ragOff.z);
+  o.g.visible = true;
+}
+function endRag(o) {
+  o.rag = null;
+  if (o.g) { o.g.rotation.set(0, 0, 0); if (o === myBody) o.g.visible = false; }
+  if (o.tag) o.tag.visible = true;
+}
+
+// ---------------- monsters ----------------
+function syncMobs(list) {
+  const seen = new Set();
+  for (const a of list) {
+    seen.add(a[0]);
+    let o = S.mobs.get(a[0]);
+    if (!o) {
+      const mini = !!a[2], M = MONSTERS[a[1]] || MONSTERS[0], k = mini ? MINI_SCALE : 1, g = buildMonster(a[1], mini);
+      o = { isMob: true, id: a[0], kind: a[1], mini, g, ud: g.userData, x: a[3], y: a[4], z: a[5], yaw: a[6], r: Math.max(0.55, M.r * k), h: M.h * k,
+        phase: 0, flash: 0, laser: 0, tgt: 0, hp: a[7], maxHp: a[8], name: M.name, icon: M.icon, beams: [makeBeam(), makeBeam()] };
+      scene.add(g, o.beams[0], o.beams[1]);
+      S.mobs.set(o.id, o);
+      S.mobNames.set(o.id, mini ? `a mini ${M.name}` : M.name);
+    }
+    o.tx = a[3]; o.ty = a[4]; o.tz = a[5]; o.tyaw = a[6]; o.hp = a[7]; o.maxHp = a[8];
+    if (a[9] !== o.laser) {
+      const v = volAt(o.x, o.y, o.z) * (o.mini ? 0.5 : 1);
+      if (a[9] === 1) { sfx.charge(v); if (a[10] === S.id && me.alive) UI.announce('', '⚠️ Laser eyes on YOU! Get behind something!', 1400); }
+      else if (a[9] === 2) sfx.laser(v);
+    }
+    o.laser = a[9]; o.tgt = a[10];
+  }
+  for (const o of [...S.mobs.values()]) if (!seen.has(o.id)) removeMob(o);
+}
+function removeMob(o) {
+  scene.remove(o.g, o.beams[0], o.beams[1]);
+  for (const b of o.beams) b.material.dispose();
+  S.mobs.delete(o.id);
+}
+function clearMobs() { for (const o of [...S.mobs.values()]) removeMob(o); }
+
+function updateMobs(dt, t) {
+  for (const o of S.mobs.values()) {
+    if (S.phase !== 'playing') { o.g.visible = false; o.beams[0].visible = o.beams[1].visible = false; continue; }
+    const k = Math.min(1, dt * 10), px = o.x, pz = o.z;
+    o.x += (o.tx - o.x) * k; o.y += (o.ty - o.y) * k; o.z += (o.tz - o.z) * k; o.yaw += angDiff(o.yaw, o.tyaw) * k;
+    const sp = Math.hypot(o.x - px, o.z - pz) / Math.max(dt, 1e-4);
+    o.phase += sp * dt * (o.mini ? 3.2 : 1.1);
+    o.flash = Math.max(0, o.flash - dt * 6);
+    o.g.visible = true;
+    o.g.position.set(o.x, o.y, o.z); o.g.rotation.y = o.yaw;
+    o.g.scale.setScalar(o.ud.scale * (1 + o.flash * 0.05));
+    animateMonster(o.ud, Math.min(1, sp / (o.mini ? 3 : 1.5)), o.phase, t, o.laser);
+    // laser eyes: a thin flickering aim line while warming up, then two fat beams
+    let tx = 0, ty = 0, tz = 0, on = false;
+    if (o.laser) {
+      if (o.tgt === S.id) { if (me.alive) { tx = me.x; ty = me.y + 0.9; tz = me.z; on = true; } }
+      else { const r = S.players.get(o.tgt); if (r && r.alive) { tx = r.x; ty = r.y + 1; tz = r.z; on = true; } }
+    }
+    const sy = Math.sin(o.yaw), cy = Math.cos(o.yaw), e = o.ud.eye, s = o.ud.scale, firing = o.laser === 2;
+    for (let i = 0; i < 2; i++) {
+      const b = o.beams[i];
+      if (!on) { b.visible = false; continue; }
+      const lx = (i ? -1 : 1) * e[0] * s, lz = e[2] * s;
+      const w = (firing ? 0.38 + Math.sin(t * 50) * 0.08 : 0.07) * (o.mini ? 0.35 : 1);
+      setBeam(b, o.x + lx * cy + lz * sy, o.y + e[1] * s, o.z - lx * sy + lz * cy, tx, ty, tz, w, firing ? 0.85 : 0.3 + ((t * 6) % 1) * 0.3);
+    }
+    if (on && firing && Math.random() < 0.5) fx.burst(tx, ty, tz, 2, [0xff2b2b, 0xffd23f], 4, 0.35, 0.1);
+  }
 }
 
 function placeMe(y) {
@@ -202,19 +314,36 @@ function startRound(m) {
   S.pickups = m.pickups.map(a => { const p = makePickup({ k: a[0], t: a[1], x: a[2], y: a[3], z: a[4], on: !!a[5] }); scene.add(p.g); return p; });
   for (const pr of S.projs.values()) scene.remove(pr.mesh);
   S.projs.clear();
-  for (const r of S.players.values()) { r.alive = false; r.fresh = true; r.g.visible = false; r.rope.visible = false; }
+  for (const r of S.players.values()) { r.alive = false; r.fresh = true; r.g.visible = false; r.rope.visible = false; if (r.rag) endRag(r); }
+  if (myBody.rag) endRag(myBody);
+  for (const i of m.gone || []) { S.world.removeBox(i); S.wm.hide(i); } // bits already blown up before you joined
   const now = performance.now();
   S.roundEnd = now + m.ms; S.warmEnd = now + m.warm; S.guns = m.guns; S.roundGun = m.gun; S.lastCount = -1; S.lastSec = -1;
   placeMe(m.you);
   $('roundInfo').textContent = `Round ${m.n} of ${m.of}`;
   $('mapName').textContent = `${m.map.name}${m.saved ? ' 💾' : ''} · ${m.map.theme.name}`;
-  const sub = m.guns === 'roulette' ? `Everybody gets: ${WEAPONS[m.gun].icon} ${WEAPONS[m.gun].silly}!`
-    : m.guns === 'fixed' ? 'Guns are waiting in their usual spots' : 'Guns are scattered somewhere new!';
-  UI.announce(m.map.name, sub, 3800);
+  S.mode = m.mode || 'pvp'; S.fx = m.fx || null; S.skipN = 0; S.skipNeed = 0; S.skipped = false; S.bossHud = '';
+  clearMobs(); S.mobNames.clear();
+  const boss = S.mode === 'boss', B = MONSTERS[m.boss] || MONSTERS[0];
+  UI.show('boss', boss); $('hud').classList.toggle('bossOn', boss);
+  if (boss) {
+    $('bossName').textContent = `${B.icon} ${B.name}`; $('bossFill').style.width = '100%';
+    UI.announce('MONSTER ROUND!', `Team up and bonk ${B.name} before time runs out!`, 5000);
+    sfx.roar();
+  } else {
+    const sub = S.fx === 'bonus' ? '🎁 Bonus round: guns and boosts everywhere!'
+      : S.fx === 'minis' ? '👾 Uh oh! Mini monsters are on the loose!'
+      : m.guns === 'roulette' ? `Everybody gets: ${WEAPONS[m.gun].icon} ${WEAPONS[m.gun].silly}!`
+      : m.guns === 'fixed' ? 'Guns are waiting in their usual spots' : 'Guns are scattered somewhere new!';
+    UI.announce(m.map.name, sub, S.fx ? 5000 : 3800);
+  }
   UI.show('pause', !S.locked);
 }
 
-function die(killerId) {
+function die(killerId, w) {
+  if (!myBody.g) { myBody.g = buildCharacter(look); myBody.ud = myBody.g.userData; scene.add(myBody.g); }
+  myBody.g.rotation.set(0, me.yaw, 0);
+  startRag(myBody, me.x, me.y, me.z, killerId === S.id ? null : posOf(killerId), w);
   me.alive = false; me.grapple = null; myRope.visible = false;
   S.deathAt = { x: me.x, y: me.y, z: me.z }; S.respawnAt = performance.now() + 3000;
   S.killer = killerId === S.id ? 'yourself' : nameOf(killerId);
@@ -256,7 +385,7 @@ const H = {
   settings(m) { S.settings = m.settings; refresh(); },
   saved(m) { S.saved = m.saved; refresh(); },
   score(m) {
-    for (const a of m.s) { const p = S.roster.get(a[0]); if (p) { p.kills = a[1]; p.deaths = a[2]; p.wins = a[3]; p.total = a[4]; } }
+    for (const a of m.s) { const p = S.roster.get(a[0]); if (p) { p.kills = a[1]; p.deaths = a[2]; p.wins = a[3]; p.total = a[4]; p.dmg = a[5] || 0; } }
     refresh();
   },
   round(m) { startRound(m); },
@@ -276,20 +405,54 @@ const H = {
       if (r.cur !== a[7]) setRemoteGun(r, a[7]);
       r.grap = (a[8] & 2) ? [a[9], a[10], a[11]] : null;
     }
+    syncMobs(m.m || []);
   },
   dmg(m) {
     if (m.to === S.id) {
       me.hp = m.hp; UI.hudHealth(me.hp); UI.damageFlash(); sfx.hurt(); S.shake = Math.min(1, S.shake + 0.35);
     } else if (m.by === S.id) { UI.hitMarker(m.hp <= 0); sfx.hit(); }
+    const o = S.mobs.get(m.to);
+    if (o) { o.flash = 1; o.hp = m.hp; }
+  },
+  mdead(m) { // a monster got bonked
+    const o = S.mobs.get(m.id), name = S.mobNames.get(m.id) || 'a monster';
+    UI.addFeed(`<b>${esc(nameOf(m.by))}</b> bonked ${esc(name)}!`);
+    if (!o) return;
+    const cy = o.y + o.h * 0.5;
+    if (o.mini) { fx.burst(o.x, cy, o.z, 50, CONFETTI, 9, 1.6, 0.16); sfx.bonk(volAt(o.x, o.y, o.z)); }
+    else {
+      for (let i = 0; i < 5; i++) fx.burst(o.x, o.y + o.h * (0.15 + i * 0.2), o.z, 60, CONFETTI, 24, 3, 0.45);
+      fx.boom(o.x, cy, o.z, 13, 0xffd23f);
+      sfx.boom(1); sfx.win(); S.shake = 1;
+      UI.announce('MONSTER BONKED!', `${nameOf(m.by)} landed the final hit on ${name}!`, 3300);
+    }
+    removeMob(o);
+  },
+  skipv(m) { S.skipN = m.n; S.skipNeed = m.need; },
+  bust(m) { // an explosion smashed some bits of the map
+    if (!S.world || !S.map) return;
+    let n = 0, x = 0, y = 0, z = 0;
+    for (const i of m.i) {
+      const b = S.map.boxes[i];
+      if (!b || !S.world.removeBox(i)) continue;
+      S.wm.hide(i);
+      const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, cz = (b.z0 + b.z1) / 2;
+      if (n < 8) fx.burst(cx, cy, cz, 12, [b.c, b.c, 0xdddddd, 0x888888], 9, 1.3, 0.3);
+      n++; x = cx; y = cy; z = cz;
+    }
+    if (n) sfx.crumble(Math.max(0.1, volAt(x, y, z)));
   },
   kill(m) {
-    const W = WEAPONS[m.w] || WEAPONS[0];
-    UI.addFeed(m.k === m.v ? `${esc(nameOf(m.v))} bonked themselves 🤦` : `<b>${esc(nameOf(m.k))}</b> ${W.icon} ${esc(nameOf(m.v))}`);
-    if (m.v === S.id) die(m.k);
+    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : '⚡'; // ⚡ = laser eyes
+    UI.addFeed(m.k === m.v ? `${esc(nameOf(m.v))} bonked themselves 🤦` : `<b>${esc(nameOf(m.k))}</b> ${icon} ${esc(nameOf(m.v))}`);
+    if (m.v === S.id) die(m.k, m.w);
     else {
       const r = S.players.get(m.v);
       if (r) {
-        if (r.alive) { fx.burst(r.x, r.y + 1, r.z, 60, CONFETTI, 9, 1.6, 0.16); sfx.bonk(volAt(r.x, r.y, r.z)); }
+        if (r.alive) {
+          fx.burst(r.x, r.y + 1, r.z, 60, CONFETTI, 9, 1.6, 0.16); sfx.bonk(volAt(r.x, r.y, r.z));
+          startRag(r, r.x, r.y, r.z, m.k === m.v ? null : posOf(m.k), m.w); r.tag.visible = false;
+        }
         r.alive = false;
       }
       if (m.k === S.id) UI.announce('', `You bonked ${nameOf(m.v)}!`, 1500);
@@ -357,14 +520,23 @@ const H = {
     exitLock();
     for (const id of ['pause', 'dead', 'scores']) UI.show(id, false);
     S.scoresShown = false;
-    const names = m.winners.map(nameOf);
-    $('reTitle').textContent = names.length ? `🏆 ${names.join(' & ')} won round ${m.n}!` : `Round ${m.n} is over - nobody bonked anybody!`;
+    const names = m.winners.map(nameOf), b = m.boss;
+    clearMobs(); UI.show('boss', false);
+    if (b) {
+      $('reTitle').textContent = b.res === 'won' ? `🏆 You beat ${b.name}! Top monster masher: ${names.join(' & ') || 'everyone'}`
+        : b.res === 'skip' ? `⏭️ Monster round skipped - ${b.name} wanders off` : `💀 ${b.name} won this time…`;
+      $('reFx').textContent = b.next === 'bonus' ? '🎁 Reward: next round has guns and boosts everywhere!'
+        : b.next === 'minis' ? '👾 Uh oh: mini monsters will crash the next round!' : '';
+    } else {
+      $('reTitle').textContent = names.length ? `🏆 ${names.join(' & ')} won round ${m.n}!` : `Round ${m.n} is over - nobody bonked anybody!`;
+      $('reFx').textContent = '';
+    }
     $('reScores').innerHTML = UI.scoreTable(S, m.winners);
     UI.show('voteBox', m.canVote);
     $('voteBox').classList.remove('voted');
     $('voteTally').textContent = '';
     UI.show('roundEnd');
-    if (m.winners.includes(S.id)) sfx.win(); else sfx.beep();
+    if (m.winners.includes(S.id) || (b && b.res === 'won')) sfx.win(); else sfx.beep();
   },
   votes(m) { $('voteTally').textContent = `💾 ${m.yes}   ·   🗑️ ${m.no}`; },
   voteResult(m) {
@@ -388,7 +560,8 @@ const H = {
     for (let i = 0; i < 6; i++) setTimeout(() => fx.burst(camera.position.x + (Math.random() - 0.5) * 30, camera.position.y - 5, camera.position.z + (Math.random() - 0.5) * 30, 60, CONFETTI, 14, 2.5, 0.4), i * 350);
   },
   lobby() {
-    S.phase = 'lobby'; S.inRound = false;
+    S.phase = 'lobby'; S.inRound = false; S.mode = 'pvp';
+    clearMobs();
     exitLock();
     for (const id of ['hud', 'roundEnd', 'final', 'pause']) UI.show(id, false);
     UI.show('lobby'); UI.renderLobby(S);
@@ -413,6 +586,7 @@ document.addEventListener('keydown', e => {
   K[e.code] = true;
   if (S.inRound && e.code.startsWith('Digit')) { const w = Number(e.code.slice(5)) - 1; if (w >= 0 && w < 4) switchGun(w); }
   if (S.phase === 'vote') { if (e.code === 'KeyY') vote(true); else if (e.code === 'KeyN') vote(false); }
+  if (S.inRound && S.mode === 'boss' && e.code === 'KeyK' && !S.skipped) { S.skipped = true; send({ t: 'skip' }); sfx.tick(); }
 });
 document.addEventListener('keyup', e => { K[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in K) K[k] = false; mouse.l = mouse.r = false; });
@@ -510,16 +684,20 @@ function tryFire(now) {
     const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
     const wall = S.world.raycast(ox, oy, oz, dx, dy, dz, W.range);
     let tb = wall ? wall.t : W.range, target = null;
-    for (const r of S.players.values()) {
+    if (S.mode !== 'boss') for (const r of S.players.values()) { // in a monster round shots pass through team-mates
       if (!r.alive) continue;
       const t = rayBox(ox, oy, oz, dx, dy, dz, r.x - 0.45, r.y, r.z - 0.45, r.x + 0.45, r.y + 1.85, r.z + 0.45);
       if (t >= 0 && t < tb) { tb = t; target = r; }
+    }
+    for (const o of S.mobs.values()) {
+      const t = rayBox(ox, oy, oz, dx, dy, dz, o.x - o.r, o.y, o.z - o.r, o.x + o.r, o.y + o.h, o.z + o.r);
+      if (t >= 0 && t < tb) { tb = t; target = o; }
     }
     const ex = ox + dx * tb, ey = oy + dy * tb, ez = oz + dz * tb;
     ends.push([r2(ex), r2(ey), r2(ez)]);
     fx.tracer(mz.x, mz.y, mz.z, ex, ey, ez, W.color);
     if (target) {
-      const head = ey > target.y + 1.37;
+      const head = !target.isMob && ey > target.y + 1.37;
       hits.set(target.id, (hits.get(target.id) || 0) + W.dmg * (head ? 1.5 : 1));
       fx.burst(ex, ey, ez, 4, CONFETTI, 3, 0.4, 0.08);
     } else if (wall) fx.burst(ex, ey, ez, 3, [0xffffff, 0xdddddd], 2.5, 0.3, 0.07);
@@ -537,7 +715,9 @@ function netSend(now) {
 // ---------------- everyone else ----------------
 function updateRemotes(dt, t) {
   for (const r of S.players.values()) {
-    if (!r.alive || S.phase !== 'playing') { r.g.visible = false; r.rope.visible = false; continue; }
+    if (S.phase !== 'playing') { r.g.visible = false; r.rope.visible = false; continue; }
+    if (!r.alive) { r.rope.visible = false; if (r.rag) stepRag(r, dt, t); else r.g.visible = false; continue; }
+    if (r.rag) endRag(r);
     const k = Math.min(1, dt * 14), ox = r.x, oz = r.z;
     r.x += (r.tx - r.x) * k; r.y += (r.ty - r.y) * k; r.z += (r.tz - r.z) * k;
     r.yaw += angDiff(r.yaw, r.tyaw) * k; r.pitch += (r.tpitch - r.pitch) * k;
@@ -619,6 +799,14 @@ function updateHud(now) {
       if (c > 0 && c <= 3) sfx.beep(); else if (c === 0) sfx.go();
     }
     UI.hudBoosts(now, me.boosts);
+    if (S.mode === 'boss') {
+      let boss = null;
+      for (const o of S.mobs.values()) if (!o.mini) boss = o;
+      const pct = boss ? Math.max(0, Math.round(boss.hp / boss.maxHp * 100)) : (S.mobNames.size ? 0 : 100);
+      const tally = S.skipNeed ? ` (${S.skipN}/${S.skipNeed})` : '';
+      const txt = pct + '|' + (S.skipped ? `You voted to skip${tally}` : `Press K to vote to skip${tally}`);
+      if (txt !== S.bossHud) { S.bossHud = txt; $('bossFill').style.width = pct + '%'; $('bossSkip').textContent = txt.split('|')[1]; }
+    }
     $('grapFill').style.width = (me.grapple ? 100 : clamp(1 - (me.grappleReady - now) / 350, 0, 1) * 100) + '%';
     if (!me.alive && S.deathAt) $('dead').innerHTML = `💫 BONKED by ${esc(S.killer || '???')}!<br><small>Back in ${Math.max(0, Math.ceil((S.respawnAt - now) / 1000))}…</small>`;
     $('cross').style.display = me.alive ? '' : 'none';
@@ -646,6 +834,11 @@ function frame(now) {
   const t = now / 1000;
   if (S.phase === 'playing') { updateMe(dt, now); tryFire(now); netSend(now); }
   updateRemotes(dt, t);
+  if (myBody.rag) {
+    if (me.alive || S.phase !== 'playing') endRag(myBody);
+    else { stepRag(myBody, dt, t); if (S.deathAt) { S.deathAt.x = myBody.rag.x; S.deathAt.y = myBody.rag.y - 0.9; S.deathAt.z = myBody.rag.z; } }
+  }
+  updateMobs(dt, t);
   updateProjs(dt);
   for (const p of S.pickups) p.update(t);
   fx.update(dt);

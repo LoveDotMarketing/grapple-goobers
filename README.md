@@ -56,8 +56,28 @@ Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need
   take longer to start shooting, miss more and do less damage.
 - **Rounds** and **round length.**
 
+- **Monster rounds:** every 3rd round, or off.
+
 Guns: Pistol "Pew Pew", Shotgun "Ka-Blammo", Rocket Launcher "Big Whoosh", Grenade Launcher "Bloop Tube".
+Every time you spawn you get the Pew Pew plus one random bigger gun; the rest are on the map under
+tall glowing beams. Rockets and grenades blow holes in walls, cars, stairs and other small bits of
+the map. Bonked Goobers go flying as ragdolls.
 Boosts: 👟 Zoomies (run fast), 🦘 Mega Jump, 🎈 Moon Mode (low gravity) - 10 seconds each.
+
+## Monster rounds
+
+Every 3rd round nobody fights each other. Instead a giant monster stomps along the streets:
+🐍 Sir Hiss-a-Lot, 🦍 Kong Bonk, 🕷️ Itsy Bitsy or 🦆 Quackzilla.
+
+- Everyone (bots too) is on one team and gets all four guns. Rockets and grenades hurt a giant
+  1.5x as much.
+- The giant is slow, but if it can see you within about 55 m its eyes warm up for a moment and
+  then fire lasers. Break its line of sight - get behind a building.
+- Bonk it before the timer runs out to win. The round goes to whoever did the most damage.
+- **Won:** the next round is a bonus round with guns and boosts everywhere.
+- **Lost:** mini monsters crash the next round and zap everyone during the normal fight. The
+  shotgun does double damage to minis, and bonking one counts as a bonk.
+- Press **K** to vote to skip a monster round. It is skipped when more than half the players agree.
 
 ## Saved maps
 
@@ -82,4 +102,7 @@ your friends, or start an open room that anyone can join.
 - `server.js` - web server + match logic. `server/bots.js` - bot AI.
 - `shared/mapgen.js` - the map generator. `shared/physics.js` - movement, collisions, grapple.
 - `public/` - the browser game (Three.js).
+- `server/monsters.js` - giant and mini monster behaviour. `public/js/monsters.js` - what they look like.
 - `npm test` - builds 120 random maps and checks them.
+- For testing, start the server with `BOSS_EVERY=1` to make every round a monster round, or
+  `TEST_FX=minis` / `TEST_FX=bonus` to give round 1 that twist.

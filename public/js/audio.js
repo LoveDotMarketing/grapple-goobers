@@ -48,5 +48,9 @@ export const sfx = {
   beep() { tone('square', 660, 660, 0.12, 0.2); },
   go() { tone('square', 990, 990, 0.3, 0.25); tone('square', 1320, 1320, 0.3, 0.2, 0.05); },
   win() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone('square', f, f, 0.14, 0.2, i * 0.11)); },
+  crumble(v = 1) { noise(0.5, 0.5 * v, 900, 120); tone('square', 140, 50, 0.25, 0.18 * v); },
+  charge(v = 1) { tone('sawtooth', 180, 1400, 1.1, 0.16 * v); },
+  laser(v = 1) { tone('sawtooth', 1500, 500, 1.2, 0.2 * v); tone('square', 90, 70, 1.2, 0.14 * v); noise(1.2, 0.18 * v, 5000, 1500); },
+  roar() { tone('sawtooth', 130, 45, 1.3, 0.5); tone('square', 95, 38, 1.3, 0.3); noise(1.1, 0.45, 700, 150); },
   saved() { [784, 988, 1175, 1568].forEach((f, i) => tone('triangle', f, f, 0.16, 0.25, i * 0.09)); },
 };

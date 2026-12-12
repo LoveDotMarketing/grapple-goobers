@@ -6,6 +6,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["server.js"],
       "port": 3000
+    },
+    {
+      "name": "grapple-goobers-monster-test",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["-e", "process.env.BOSS_EVERY='1'; import('./server.js')"],
+      "port": 3000
     }
   ]
 }

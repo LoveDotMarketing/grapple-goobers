@@ -105,6 +105,7 @@ export function renderRooms(list, err) {
 // ---------------- lobby ----------------
 export function initLobby(h) {
   $('sOpen').onchange = e => h.onSet({ open: e.target.value === '1' });
+  $('sMon').onchange = e => h.onSet({ monsters: e.target.value === '1' });
   $('leaveBtn').onclick = () => h.onLeave();
   $('leaveBtn2').onclick = () => h.onLeave();
   const fill = (id, a, b) => { const s = $(id); for (let i = a; i <= b; i++) { const o = document.createElement('option'); o.value = i; o.textContent = i; s.appendChild(o); } };
@@ -129,6 +130,7 @@ export function renderLobby(S) {
     ? `📣 <b>Invite someone on the same Wi-Fi</b> - have them open this in their browser:${urls.map(u => `<code>${esc(u + q)}</code>`).join('')}`
     : `📣 Tell your friends the room code to let them join.`;
   $('sOpen').value = st.open ? '1' : '0'; $('sOpen').disabled = !isHost;
+  $('sMon').value = st.monsters ? '1' : '0'; $('sMon').disabled = !isHost;
   const sm = $('sMap');
   sm.innerHTML = `<option value="random">🎲 Brand-new random map every round</option>` +
     (S.saved.length ? `<option value="shuffle">🔀 Shuffle our saved maps</option>` : '') +
@@ -147,9 +149,10 @@ export function renderLobby(S) {
 
 // ---------------- scoreboards + HUD ----------------
 export function scoreTable(S, winners = [], final = false) {
-  const list = [...S.roster.values()].sort((a, b) => final ? (b.wins - a.wins || b.total - a.total) : (b.kills - a.kills || a.deaths - b.deaths));
-  return `<table class="sc"><tr><th>Goober</th><th>Bonks</th><th>Oopsies</th><th>Rounds won</th><th>All bonks</th></tr>` +
-    list.map(p => `<tr class="${p.id === S.id ? 'me' : ''} ${winners.includes(p.id) ? 'win' : ''}"><td>${p.bot ? '🤖 ' : ''}${esc(p.name)}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.wins}</td><td>${p.total}</td></tr>`).join('') + `</table>`;
+  const boss = S.mode === 'boss' && !final; // a monster round ranks everyone by damage done to the giant
+  const list = [...S.roster.values()].sort((a, b) => final ? (b.wins - a.wins || b.total - a.total) : boss ? ((b.dmg || 0) - (a.dmg || 0)) : (b.kills - a.kills || a.deaths - b.deaths));
+  return `<table class="sc"><tr><th>Goober</th><th>${boss ? 'Monster damage' : 'Bonks'}</th><th>Oopsies</th><th>Rounds won</th><th>All bonks</th></tr>` +
+    list.map(p => `<tr class="${p.id === S.id ? 'me' : ''} ${winners.includes(p.id) ? 'win' : ''}"><td>${p.bot ? '🤖 ' : ''}${esc(p.name)}</td><td>${boss ? (p.dmg || 0) : p.kills}</td><td>${p.deaths}</td><td>${p.wins}</td><td>${p.total}</td></tr>`).join('') + `</table>`;
 }
 
 export function hudWeapons(inv, cur) {

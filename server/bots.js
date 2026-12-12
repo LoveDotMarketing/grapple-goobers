@@ -159,12 +159,16 @@ function think(b, G, now, live) {
   ai.nextThink = now + 170 + Math.random() * 130;
 
   // who can I see?
+  // In a monster round everyone is on one team, so only monsters are enemies.
+  // In a normal round with mini monsters about, they are fair game too.
   let best = null, bd = 85;
-  for (const e of G.ents.values()) {
+  const mobs = G.mobs || [], boss = G.mode === 'boss';
+  const foes = boss ? mobs : mobs.length ? [...G.ents.values(), ...mobs] : G.ents.values();
+  for (const e of foes) {
     if (e === b || !e.alive) continue;
-    const dx = e.x - b.x, dy = (e.y + 1) - (b.y + EYE), dz = e.z - b.z, d = Math.hypot(dx, dy, dz);
+    const dx = e.x - b.x, dy = (e.y + (e.aimY || 1)) - (b.y + EYE), dz = e.z - b.z, d = Math.hypot(dx, dy, dz);
     if (d >= bd) continue;
-    if (d < 0.6 || !W.raycast(b.x, b.y + EYE, b.z, dx / d, dy / d, dz / d, d - 0.3)) { best = e; bd = d; }
+    if (d < 0.6 || !W.raycast(b.x, b.y + EYE, b.z, dx / d, dy / d, dz / d, d - (e.r || 0) - 0.3)) { best = e; bd = d; }
   }
   if (best) {
     if (ai.target !== best || !ai.visible) ai.seenAt = now;
@@ -184,8 +188,11 @@ function think(b, G, now, live) {
 
   // where am I going?
   if (ai.visible) {
-    if (bd <= PREF[b.cur][1]) ai.path = null;
+    if (bd - (best.r || 0) <= PREF[b.cur][1]) ai.path = null;
     else if (now > ai.repathAt) { setPath(ai, nav.path(b.x, b.z, best.x, best.z)); ai.repathAt = now + 800; }
+  } else if (boss && mobs[0] && mobs[0].alive) {
+    // can't see the giant: go and find it
+    if (now > ai.repathAt) { setPath(ai, nav.path(b.x, b.z, mobs[0].x, mobs[0].z)); ai.repathAt = now + 2500; }
   } else if (ai.target && ai.lastSeen) {
     if (now > ai.repathAt) { setPath(ai, nav.path(b.x, b.z, ai.lastSeen[0], ai.lastSeen[1])); ai.repathAt = now + 2500; }
   } else if (!ai.path || ai.pi >= ai.path.length || now > ai.goalUntil) {
@@ -239,11 +246,12 @@ export function updateBot(b, G, dt, now, live, api) {
   let dist = 0;
   if (tgt) {
     const dx = tgt.x - b.x, dz = tgt.z - b.z; dist = Math.hypot(dx, dz) || 1;
+    const gap = dist - (tgt.r || 0); // a giant is wide: keep distance from its skin, not its middle
     const pref = PREF[b.cur] || PREF[0];
     if (now > ai.strafeUntil) { ai.strafe = Math.random() < 0.5 ? -1 : 1; ai.strafeUntil = now + 600 + Math.random() * 1400; }
     const sxv = -dz / dist * ai.strafe, szv = dx / dist * ai.strafe;
-    if (dist < pref[0]) { wx = -dx / dist * 0.8 + sxv * 0.6; wz = -dz / dist * 0.8 + szv * 0.6; }
-    else if (dist < pref[1]) { wx = sxv; wz = szv; }
+    if (gap < pref[0]) { wx = -dx / dist * 0.8 + sxv * 0.6; wz = -dz / dist * 0.8 + szv * 0.6; }
+    else if (gap < pref[1]) { wx = sxv; wz = szv; }
     else { wx += sxv * 0.5; wz += szv * 0.5; }
   }
   if (now < ai.sideUntil) { const px = -wz, pz = wx; wx = wx * 0.3 + px * ai.sideDir; wz = wz * 0.3 + pz * ai.sideDir; }
@@ -256,7 +264,7 @@ export function updateBot(b, G, dt, now, live, api) {
   let dyaw = b.yaw, dpitch = 0;
   if (tgt) {
     if (now > ai.errAt) { ai.errAt = now + 350; const m = sk.jit * Math.max(4, dist); ai.err = [gauss() * m, gauss() * m * 0.6, gauss() * m]; }
-    const ax = tgt.x + ai.err[0] - b.x, ay = tgt.y + 1.0 + ai.err[1] - (b.y + EYE), az = tgt.z + ai.err[2] - b.z, ah = Math.hypot(ax, az);
+    const ax = tgt.x + ai.err[0] - b.x, ay = tgt.y + (tgt.aimY || 1.0) + ai.err[1] - (b.y + EYE), az = tgt.z + ai.err[2] - b.z, ah = Math.hypot(ax, az);
     dyaw = Math.atan2(-ax, -az); dpitch = Math.atan2(ay, ah);
     if (b.cur === 3) dpitch += 0.5 * Math.asin(Math.min(0.95, 20 * ah / 625)); // lob grenades
     else if (b.cur === 2) dpitch -= Math.min(0.2, 0.9 / Math.max(3, ah));      // rockets at the feet

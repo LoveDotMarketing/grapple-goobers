@@ -18,6 +18,7 @@
       <div id="timer">0:00</div>
       <div id="mapName"></div>
     </div>
+    <div id="boss" class="hidden"><div id="bossName"></div><div class="bar"><div id="bossFill"></div></div><div id="bossSkip"></div></div>
     <div id="feed"></div>
     <div id="cross"></div>
     <div id="hitm"></div>
@@ -112,6 +113,10 @@
             <option value="hard">😠 Hard</option>
             <option value="spicy">🌶️ Spicy - fast and deadly</option>
           </select></label>
+          <label class="opt">Monster rounds <select id="sMon">
+            <option value="1">👾 Every 3rd round</option>
+            <option value="0">Off</option>
+          </select></label>
           <label class="opt">Rounds <select id="sRounds"></select></label>
           <label class="opt">Round length <select id="sMin">
             <option value="1">1 minute</option><option value="2">2 minutes</option><option value="3">3 minutes</option><option value="5">5 minutes</option><option value="8">8 minutes</option>
@@ -130,7 +135,7 @@
         <div><kbd>W A S D</kbd> move</div><div><kbd>Space</kbd> jump</div>
         <div><kbd>Mouse</kbd> aim</div><div><kbd>Left click</kbd> shoot</div>
         <div><kbd>Right click</kbd> or <kbd>E</kbd> grapple zip (hold)</div><div><kbd>1-4</kbd> / wheel: swap guns</div>
-        <div><kbd>Tab</kbd> scores</div><div><kbd>Esc</kbd> this menu</div>
+        <div><kbd>Tab</kbd> scores</div><div><kbd>K</kbd> vote to skip a monster round</div><div><kbd>Esc</kbd> this menu</div>
       </div>
       <label class="opt">Mouse speed <input type="range" id="oSens" min="0.3" max="3" step="0.1"></label>
       <label class="opt">Volume <input type="range" id="oVol" min="0" max="1" step="0.05"></label>
@@ -143,6 +148,7 @@
   <div id="roundEnd" class="overlay hidden">
     <div class="panel wide">
       <h2 id="reTitle"></h2>
+      <div id="reFx"></div>
       <div id="reScores"></div>
       <div id="voteBox">
         <h3>Keep this map forever?</h3>

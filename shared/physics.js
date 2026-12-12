@@ -11,7 +11,9 @@ export class World {
     this.half = map.half;
     this.hills = map.hills || [];
     this.maxHill = this.hills.reduce((m, h) => Math.max(m, h.h), 0);
-    const solid = map.boxes.filter(b => !(b.f & 1));
+    // slot[i] = where box i of map.boxes sits in the list of solid boxes (-1 for decoration you can walk through)
+    const solid = [], slot = this.slot = new Int32Array(map.boxes.length).fill(-1);
+    map.boxes.forEach((b, i) => { if (!(b.f & 1)) { slot[i] = solid.length; solid.push(b); } });
     const n = this.n = solid.length;
     const bx = this.bx = new Float64Array(n * 6);
     solid.forEach((b, i) => { const o = i * 6; bx[o] = b.x0; bx[o + 1] = b.y0; bx[o + 2] = b.z0; bx[o + 3] = b.x1; bx[o + 4] = b.y1; bx[o + 5] = b.z1; });
@@ -24,6 +26,16 @@ export class World {
       const ix0 = this.ci(bx[o]), ix1 = this.ci(bx[o + 3]), iz0 = this.ci(bx[o + 2]), iz1 = this.ci(bx[o + 5]);
       for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) this.cells[ix + iz * gw].push(i);
     }
+  }
+  // Blow box i of map.boxes out of the world: nothing bumps into it or hits it any more.
+  // Returns false if it was not solid or is already gone.
+  removeBox(i) {
+    const s = i >= 0 && i < this.slot.length ? this.slot[i] : -1;
+    if (s < 0) return false;
+    const o = s * 6;
+    if (this.bx[o + 4] < -9000) return false;
+    this.bx[o + 1] = this.bx[o + 4] = -9999; // squashed flat, far underground
+    return true;
   }
   ci(v) { const i = Math.floor((v + this.off) / this.cs); return i < 0 ? 0 : i >= this.gw ? this.gw - 1 : i; }
 
