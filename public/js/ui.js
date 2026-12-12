@@ -1,0 +1,164 @@
+// Menus and HUD: title screen with the character roulette, the lobby, scoreboards.
+import * as THREE from 'three';
+import { buildCharacter, animateCharacter, HEADS, TORSOS, LEGS } from './character.js';
+import { WEAPONS, BOOSTS, PART_COUNT } from '/shared/constants.js';
+import { sfx } from './audio.js';
+
+export const $ = id => document.getElementById(id);
+export const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export function show(id, on = true) { $(id).classList.toggle('hidden', !on); }
+
+// ---------------- title screen + roulette ----------------
+const SILLY_A = ['Captain', 'Sir', 'Lady', 'Doctor', 'Mega', 'Tiny', 'Turbo', 'Uncle', 'Princess', 'Agent', 'Sneaky', 'Big'];
+const SILLY_B = ['Noodle', 'Pickle', 'Wobble', 'Bonk', 'Waffle', 'Zoom', 'Giggles', 'Nugget', 'Sprout', 'Biscuit', 'Yeet', 'Bean'];
+export const sillyName = () => `${SILLY_A[(Math.random() * SILLY_A.length) | 0]} ${SILLY_B[(Math.random() * SILLY_B.length) | 0]}`;
+
+export function initTitle(look, name, onGo) {
+  const cv = $('preview');
+  const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+  r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  r.setSize(340, 400, false);
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(34, 340 / 400, 0.1, 50);
+  cam.position.set(0, 1.35, -4.9); cam.lookAt(0, 0.98, 0);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8877aa, 1.5));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.8); sun.position.set(-2, 4, -4); scene.add(sun);
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.12, 28), new THREE.MeshLambertMaterial({ color: 0x7b4dff }));
+  ped.position.y = -0.06; scene.add(ped);
+
+  const KEYS = ['h', 't', 'l'], LABS = ['rHead', 'rTorso', 'rLegs'], PARTS = [HEADS, TORSOS, LEGS];
+  let g = null, active = true, timer = null;
+  const ends = [0, 0, 0];
+
+  function rebuild() {
+    if (g) scene.remove(g);
+    g = buildCharacter(look); scene.add(g);
+    KEYS.forEach((k, i) => { $(LABS[i]).textContent = PARTS[i][look[k] % PARTS[i].length].name; });
+    $('gooberName').textContent = `"${HEADS[look.h].name} ${LEGS[look.l].name}"`;
+  }
+  function stepSpin() {
+    const now = performance.now(); let any = false;
+    for (let s = 0; s < 3; s++) {
+      if (!ends[s]) continue;
+      let v; do { v = (Math.random() * PART_COUNT) | 0; } while (v === look[KEYS[s]]);
+      look[KEYS[s]] = v;
+      if (now >= ends[s]) { ends[s] = 0; $(LABS[s]).parentElement.classList.remove('spin'); sfx.pickup(); } else any = true;
+    }
+    sfx.tick(); rebuild();
+    if (!any) { clearInterval(timer); timer = null; }
+  }
+  function spin(slots) {
+    const now = performance.now();
+    slots.forEach((s, i) => { ends[s] = now + 420 + i * 330; $(LABS[s]).parentElement.classList.add('spin'); });
+    if (!timer) timer = setInterval(stepSpin, 70);
+  }
+  function go() {
+    if (timer) return;
+    onGo(($('nameIn').value || '').trim() || sillyName(), look);
+  }
+
+  $('nameIn').value = name;
+  $('spin1').onclick = () => spin([0]);
+  $('spin2').onclick = () => spin([1]);
+  $('spin3').onclick = () => spin([2]);
+  $('spinAll').onclick = () => spin([0, 1, 2]);
+  $('goBtn').onclick = go;
+  window.addEventListener('keydown', e => {
+    if (!active || $('title').classList.contains('hidden')) return;
+    if (e.code === 'Enter') { go(); return; }
+    if (document.activeElement === $('nameIn')) return;
+    if (e.code === 'Digit1') spin([0]); else if (e.code === 'Digit2') spin([1]); else if (e.code === 'Digit3') spin([2]); else if (e.code === 'KeyR') spin([0, 1, 2]);
+  });
+
+  rebuild();
+  function frame(ms) {
+    if (!active) return;
+    const t = ms / 1000;
+    if (g) { g.rotation.y = Math.sin(t * 0.8) * 0.7; animateCharacter(g.userData, 3, t * 6, t, Math.sin(t * 1.3) * 0.15); g.position.y = Math.abs(Math.sin(t * 3)) * 0.05; }
+    r.render(scene, cam);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  return { stop() { active = false; }, msg(t) { $('titleMsg').textContent = t; } };
+}
+
+// ---------------- lobby ----------------
+export function initLobby(h) {
+  const fill = (id, a, b) => { const s = $(id); for (let i = a; i <= b; i++) { const o = document.createElement('option'); o.value = i; o.textContent = i; s.appendChild(o); } };
+  fill('sBots', 0, 8); fill('sRounds', 1, 10);
+  const bind = (id, key, numeric) => { $(id).onchange = e => h.onSet({ [key]: numeric ? Number(e.target.value) : e.target.value }); };
+  bind('sMap', 'map'); bind('sSize', 'size'); bind('sGuns', 'guns'); bind('sBots', 'bots', true); bind('sSkill', 'skill'); bind('sRounds', 'rounds', true); bind('sMin', 'minutes', true);
+  $('startBtn').onclick = () => h.onStart();
+  $('delMap').onclick = () => { const v = $('sMap').value; if (v !== 'random' && v !== 'shuffle') h.onDel(v); };
+}
+
+export function renderLobby(S) {
+  const isHost = S.id === S.host, st = S.settings;
+  $('plist').innerHTML = [...S.roster.values()].map(p =>
+    `<li class="${p.id === S.id ? 'me' : ''}">${p.bot ? '🤖' : (p.id === S.host ? '👑' : '🙂')} ${esc(p.name)}<em>${esc(HEADS[p.look.h % HEADS.length].name)} / ${esc(LEGS[p.look.l % LEGS.length].name)}</em></li>`).join('');
+  const urls = S.urls || [];
+  const local = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1)/.test(location.hostname);
+  $('invite').innerHTML = !local
+    ? `📣 <b>Invite friends from anywhere</b> - send them this link:<code>${esc(location.origin)}</code>`
+    : urls.length
+    ? `📣 <b>Invite someone on the same Wi-Fi</b> - have them open this in their browser:${urls.map(u => `<code>${esc(u)}</code>`).join('')}`
+    : `📣 Share this page's address with your friends to let them join.`;
+  const sm = $('sMap');
+  sm.innerHTML = `<option value="random">🎲 Brand-new random map every round</option>` +
+    (S.saved.length ? `<option value="shuffle">🔀 Shuffle our saved maps</option>` : '') +
+    S.saved.map(m => `<option value="${esc(m.id)}">💾 ${esc(m.name)} (${esc(m.size)})</option>`).join('');
+  sm.value = st.map; if (sm.value !== st.map) sm.value = 'random';
+  $('sSize').value = st.size; $('sGuns').value = st.guns; $('sBots').value = st.bots; $('sSkill').value = st.skill; $('sRounds').value = st.rounds; $('sMin').value = st.minutes;
+  for (const id of ['sMap', 'sSize', 'sGuns', 'sBots', 'sSkill', 'sRounds', 'sMin']) $(id).disabled = !isHost;
+  $('sSize').disabled = !isHost || st.map !== 'random';
+  show('delMap', isHost && st.map !== 'random' && st.map !== 'shuffle');
+  const hostName = S.roster.get(S.host) ? S.roster.get(S.host).name : 'the host';
+  $('hostNote').textContent = isHost ? '(you are the host)' : `(${hostName} is the host)`;
+  $('startBtn').disabled = !isHost || S.phase !== 'lobby';
+  $('startBtn').textContent = isHost ? 'START!' : `Waiting for ${hostName}…`;
+  $('lobbyNote').textContent = S.phase !== 'lobby' ? 'A match is in progress - you will hop in when the next round starts!' : '';
+}
+
+// ---------------- scoreboards + HUD ----------------
+export function scoreTable(S, winners = [], final = false) {
+  const list = [...S.roster.values()].sort((a, b) => final ? (b.wins - a.wins || b.total - a.total) : (b.kills - a.kills || a.deaths - b.deaths));
+  return `<table class="sc"><tr><th>Goober</th><th>Bonks</th><th>Oopsies</th><th>Rounds won</th><th>All bonks</th></tr>` +
+    list.map(p => `<tr class="${p.id === S.id ? 'me' : ''} ${winners.includes(p.id) ? 'win' : ''}"><td>${p.bot ? '🤖 ' : ''}${esc(p.name)}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.wins}</td><td>${p.total}</td></tr>`).join('') + `</table>`;
+}
+
+export function hudWeapons(inv, cur) {
+  $('weapons').innerHTML = WEAPONS.map((w, i) =>
+    `<div class="wslot ${inv & (1 << i) ? 'own' : ''} ${i === cur ? 'cur' : ''}"><span>${w.icon}</span>${i + 1} ${esc(w.silly)}</div>`).join('');
+}
+export function hudHealth(hp) {
+  hp = Math.max(0, Math.round(hp));
+  $('hpFill').style.width = hp + '%'; $('hpFill').classList.toggle('low', hp <= 35); $('hpNum').textContent = hp;
+}
+export function hudBoosts(now, ends) {
+  let html = '';
+  for (let i = 0; i < 3; i++) {
+    const left = ends[i] - now;
+    if (left > 0) html += `<div class="boost"><i style="width:${Math.min(100, left / (BOOSTS[i].dur * 10))}%"></i>${BOOSTS[i].icon} ${BOOSTS[i].name}</div>`;
+  }
+  const el = $('boosts'); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; }
+}
+export function addFeed(html) {
+  const d = document.createElement('div'); d.innerHTML = html;
+  const f = $('feed'); f.appendChild(d);
+  while (f.children.length > 6) f.removeChild(f.firstChild);
+  setTimeout(() => d.remove(), 5200);
+}
+let annT = 0;
+export function announce(main, sub = '', ms = 2600) {
+  $('annMain').textContent = main; $('annSub').textContent = sub;
+  $('announce').classList.add('on');
+  clearTimeout(annT); annT = setTimeout(() => $('announce').classList.remove('on'), ms);
+}
+export function hitMarker(kill) {
+  const h = $('hitm'); h.classList.remove('on'); h.classList.toggle('kill', !!kill); void h.offsetWidth; h.classList.add('on');
+}
+let flashT = 0;
+export function damageFlash() {
+  const f = $('dmgFlash'); f.style.transition = 'none'; f.style.opacity = '1';
+  clearTimeout(flashT); flashT = setTimeout(() => { f.style.transition = 'opacity .5s'; f.style.opacity = '0'; }, 60);
+}

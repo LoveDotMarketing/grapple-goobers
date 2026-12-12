@@ -1,0 +1,206 @@
+// Turns a generated map into Three.js meshes (one big merged mesh so it draws fast),
+// plus pickups and name tags.
+import * as THREE from 'three';
+import { WEAPONS, BOOSTS } from '/shared/constants.js';
+import { buildGun } from './character.js';
+
+let gridTex = null;
+function gridTexture() {
+  if (gridTex) return gridTex;
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.045})`; g.fillRect(Math.random() * 128, Math.random() * 128, 2 + Math.random() * 7, 2 + Math.random() * 7); }
+  g.strokeStyle = 'rgba(0,0,0,0.2)'; g.lineWidth = 3; g.strokeRect(0, 0, 128, 128);
+  gridTex = new THREE.CanvasTexture(c);
+  gridTex.wrapS = gridTex.wrapT = THREE.RepeatWrapping;
+  gridTex.colorSpace = THREE.SRGBColorSpace;
+  gridTex.anisotropy = 4;
+  return gridTex;
+}
+
+const newArr = () => ({ pos: [], nor: [], col: [], uv: [], idx: [] });
+const tmpC = new THREE.Color();
+
+function pushBox(A, b, k) {
+  tmpC.setHex(b.c);
+  const r = tmpC.r * k, g = tmpC.g * k, bl = tmpC.b * k;
+  const { x0, y0, z0, x1, y1, z1 } = b;
+  const quad = (v, nx, ny, nz, ua, ub) => {
+    const i = A.pos.length / 3;
+    for (let q = 0; q < 4; q++) {
+      const p = v[q];
+      A.pos.push(p[0], p[1], p[2]); A.nor.push(nx, ny, nz); A.col.push(r, g, bl); A.uv.push(p[ua] / 2, p[ub] / 2);
+    }
+    A.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+  };
+  quad([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], 1, 0, 0, 2, 1);
+  quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], -1, 0, 0, 2, 1);
+  quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], 0, 1, 0, 0, 2);
+  if (y0 > 0.01) quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], 0, -1, 0, 0, 2);
+  quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], 0, 0, 1, 0, 1);
+  quad([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], 0, 0, -1, 0, 1);
+}
+
+function toGeo(A) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(A.pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(A.nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(A.col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(A.uv, 2));
+  g.setIndex(A.idx);
+  return g;
+}
+
+export function buildWorldMesh(map, world) {
+  const group = new THREE.Group(), T = map.theme, trash = [];
+  const keep = o => { trash.push(o); return o; };
+  const lit = newArr(), glow = newArr();
+
+  map.boxes.forEach((b, i) => {
+    const k = 0.93 + ((i * 2654435761 >>> 0) % 1000) / 1000 * 0.14;
+    pushBox((b.f & 2) ? glow : lit, b, (b.f & 2) ? 1 : k);
+  });
+
+  // hills
+  const hillC = new THREE.Color(T.hill), grassC = new THREE.Color(T.grass);
+  for (const h of map.hills) {
+    const n = Math.max(8, Math.ceil(h.r * 2)), st = (h.r * 2) / n, base = lit.pos.length / 3, hs = [];
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+      const x = h.x - h.r + i * st, z = h.z - h.r + j * st, y = world.groundH(x, z), e = 0.3;
+      const gx = (world.groundH(x + e, z) - world.groundH(x - e, z)) / (2 * e), gz = (world.groundH(x, z + e) - world.groundH(x, z - e)) / (2 * e), l = Math.hypot(gx, 1, gz);
+      hs.push(y);
+      lit.pos.push(x, y > 0.001 ? y : -0.06, z); lit.nor.push(-gx / l, 1 / l, -gz / l);
+      tmpC.copy(grassC).lerp(hillC, Math.min(1, y / Math.max(1, h.h)));
+      const v = 0.94 + (((i * 7 + j * 13) % 10) / 10) * 0.1;
+      lit.col.push(tmpC.r * v, tmpC.g * v, tmpC.b * v); lit.uv.push(x / 2, z / 2);
+    }
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const a = j * (n + 1) + i, b2 = a + 1, c = a + n + 1, d = c + 1;
+      if (hs[a] + hs[b2] + hs[c] + hs[d] <= 0.004) continue;
+      lit.idx.push(base + a, base + c, base + b2, base + b2, base + c, base + d);
+    }
+  }
+
+  const tex = gridTexture();
+  const litMat = keep(new THREE.MeshLambertMaterial({ vertexColors: true, map: tex }));
+  const mesh = new THREE.Mesh(keep(toGeo(lit)), litMat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  group.add(mesh);
+  if (glow.idx.length) group.add(new THREE.Mesh(keep(toGeo(glow)), keep(new THREE.MeshBasicMaterial({ vertexColors: true }))));
+
+  // ground
+  const size = map.half * 2 + 3, gtex = keep(tex.clone());
+  gtex.needsUpdate = true; gtex.repeat.set(size / 2, size / 2);
+  const ground = new THREE.Mesh(keep(new THREE.PlaneGeometry(size, size)), keep(new THREE.MeshLambertMaterial({ color: T.road, map: gtex })));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+  group.add(ground);
+  const far = new THREE.Mesh(keep(new THREE.PlaneGeometry(3000, 3000)), keep(new THREE.MeshLambertMaterial({ color: new THREE.Color(T.grass).multiplyScalar(0.8) })));
+  far.rotation.x = -Math.PI / 2; far.position.y = -0.12;
+  group.add(far);
+
+  // trees and other round props
+  const propMat = keep(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3();
+  for (const type of ['cone', 'ball']) {
+    const list = map.props.filter(p => p.t === type);
+    if (!list.length) continue;
+    const geo = keep(type === 'cone' ? new THREE.ConeGeometry(0.62, 1.5, 9) : new THREE.IcosahedronGeometry(0.62, 1));
+    const im = new THREE.InstancedMesh(geo, propMat, list.length);
+    list.forEach((p, i) => {
+      p3.set(p.x, p.y + (type === 'cone' ? p.s * 0.6 : p.s * 0.42), p.z); s3.set(p.s, p.s, p.s);
+      m4.compose(p3, q, s3); im.setMatrixAt(i, m4); im.setColorAt(i, tmpC.setHex(p.c));
+    });
+    im.castShadow = true; im.frustumCulled = false;
+    group.add(im);
+  }
+
+  // sky dome
+  const skyGeo = keep(new THREE.SphereGeometry(1400, 24, 14));
+  const top = new THREE.Color(T.skyTop), bot = new THREE.Color(T.skyBot), sp = skyGeo.attributes.position, sc = [];
+  for (let i = 0; i < sp.count; i++) { const t = Math.min(1, Math.max(0, sp.getY(i) / 1400 * 1.6 + 0.05)); tmpC.copy(bot).lerp(top, t); sc.push(tmpC.r, tmpC.g, tmpC.b); }
+  skyGeo.setAttribute('color', new THREE.Float32BufferAttribute(sc, 3));
+  const sky = new THREE.Mesh(skyGeo, keep(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })));
+  sky.renderOrder = -10;
+  group.add(sky);
+
+  // clouds
+  const cloudGeo = keep(new THREE.BoxGeometry(1, 1, 1)), cloudMat = keep(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, fog: false }));
+  const clouds = new THREE.InstancedMesh(cloudGeo, cloudMat, 26);
+  for (let i = 0; i < 26; i++) {
+    const cx = (Math.random() - 0.5) * 700, cz = (Math.random() - 0.5) * 700;
+    p3.set(cx, 75 + Math.random() * 60, cz); s3.set(18 + Math.random() * 40, 5 + Math.random() * 6, 12 + Math.random() * 26);
+    m4.compose(p3, q, s3); clouds.setMatrixAt(i, m4);
+  }
+  clouds.frustumCulled = false;
+  group.add(clouds);
+
+  return {
+    group, sky,
+    update(t) { clouds.position.x = (t * 1.5) % 120; },
+    dispose() { for (const o of trash) o.dispose(); clouds.dispose(); },
+  };
+}
+
+// ---------- pickups ----------
+const iconCache = new Map();
+function iconTexture(icon, color) {
+  const key = icon + color;
+  let t = iconCache.get(key);
+  if (t) return t;
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#' + color.toString(16).padStart(6, '0');
+  g.beginPath(); g.arc(64, 64, 58, 0, Math.PI * 2); g.fill();
+  g.lineWidth = 8; g.strokeStyle = '#2b1b4b'; g.stroke();
+  g.font = '70px "Segoe UI Emoji", "Apple Color Emoji", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(icon, 64, 70);
+  t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  iconCache.set(key, t);
+  return t;
+}
+const padGeo = new THREE.CylinderGeometry(0.75, 0.75, 0.06, 20);
+
+// p: { k: 'g' | 'b', t: type, x, y, z, on }
+export function makePickup(p) {
+  const g = new THREE.Group();
+  g.position.set(p.x, p.y, p.z);
+  const pad = new THREE.Mesh(padGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 }));
+  pad.position.y = -0.1;
+  const item = new THREE.Group(); item.position.y = 0.75;
+  g.add(pad, item);
+  const obj = {
+    g, item, pad, p,
+    setType(t) {
+      p.t = t;
+      item.clear();
+      if (p.k === 'g') {
+        const gun = buildGun(t); gun.scale.setScalar(2.3); gun.position.z = 0.2; item.add(gun);
+        pad.material.color.setHex(WEAPONS[t].color);
+      } else {
+        const B = BOOSTS[t];
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: iconTexture(B.icon, B.color) }));
+        sp.scale.set(1.1, 1.1, 1); item.add(sp);
+        pad.material.color.setHex(B.color);
+      }
+    },
+    setOn(on) { p.on = on; g.visible = on; },
+    update(t) { item.rotation.y = t * 2; item.position.y = 0.75 + Math.sin(t * 3 + p.x) * 0.12; },
+    dispose() { pad.material.dispose(); },
+  };
+  obj.setType(p.t); obj.setOn(p.on);
+  return obj;
+}
+
+export function nameSprite(name, bot) {
+  const c = document.createElement('canvas'); c.width = 320; c.height = 72;
+  const g = c.getContext('2d');
+  g.font = '900 40px "Trebuchet MS", system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 9; g.strokeStyle = '#2b1b4b'; g.lineJoin = 'round';
+  const text = (bot ? '🤖 ' : '') + name;
+  g.strokeText(text, 160, 38); g.fillStyle = bot ? '#c5f6fa' : '#fff3a8'; g.fillText(text, 160, 38);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: true, transparent: true }));
+  sp.scale.set(1.7, 0.38, 1);
+  return sp;
+}

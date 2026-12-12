@@ -1,0 +1,63 @@
+# Grapple Goobers 🪝
+
+*Zip it. Bonk it. Vote on it.*
+
+A silly multiplayer first-person shooter that runs in the browser. Every round is a brand-new
+randomly built map; vote at the end of the round to keep the good ones forever.
+
+## How to play
+
+1. **On the host PC:** double-click **`Start Game.bat`**. A black window opens (the game server) and
+   your browser opens the game. Leave the black window open while you play.
+2. **On the other computer (same Wi-Fi):** open a browser and type the address shown in the
+   lobby under "Invite someone on the same Wi-Fi" (it looks like `http://192.168.x.x:3000`).
+   The first time, Windows may ask whether to allow Node.js through the firewall - choose
+   **Allow** for private networks.
+3. Spin up a character, press **GO**, and the host presses **START**.
+
+Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need a browser
+(Chrome or Edge work best).
+
+## Controls
+
+| Key | What it does |
+| --- | --- |
+| W A S D | Move |
+| Space | Jump (also hops you off the grapple) |
+| Mouse | Aim |
+| Left click | Shoot (infinite ammo) |
+| Right click / E | Grapple zip - hold to fly to the spot, keep holding to hang there |
+| 1-4 / mouse wheel | Swap guns |
+| Tab | Scores |
+| Esc | Menu (mouse speed, volume, shadows) |
+
+## Game setup options (host)
+
+- **Map:** brand-new random map every round, shuffle your saved maps, or pick one saved map.
+- **Map size:** small (2x2 blocks), medium (3x3), large (4x4), or surprise.
+- **Guns:**
+  - *Scattered - random:* guns appear in a random set of key spots, random types.
+  - *Scattered - fixed:* every key spot always has its own gun.
+  - *Roulette:* everybody gets the same random gun for the round; it changes next round.
+- **AI bots:** 0-8, with easy / normal / hard brains.
+- **Rounds** and **round length.**
+
+Guns: Pistol "Pew Pew", Shotgun "Ka-Blammo", Rocket Launcher "Big Whoosh", Grenade Launcher "Bloop Tube".
+Boosts: 👟 Zoomies (run fast), 🦘 Mega Jump, 🎈 Moon Mode (low gravity) - 10 seconds each.
+
+## Saved maps
+
+At the end of each round everyone votes 💾 or 🗑️. If more people say save, the map is written to
+`data/maps/` and shows up in the Map list in the lobby. The host can delete saved maps there.
+
+## Playing with friends over the internet
+
+The server is a plain Node.js app (`npm start`, listens on `PORT`), so it can be hosted on any
+Node host. Then everyone just opens the web address - nobody installs anything.
+
+## For tinkerers
+
+- `server.js` - web server + match logic. `server/bots.js` - bot AI.
+- `shared/mapgen.js` - the map generator. `shared/physics.js` - movement, collisions, grapple.
+- `public/` - the browser game (Three.js).
+- `npm test` - builds 120 random maps and checks them.

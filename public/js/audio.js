@@ -1,0 +1,52 @@
+// Tiny synth sound effects made with WebAudio - no sound files needed.
+let ctx = null, master = null, noiseBuf = null, volume = 0.6;
+
+export function initAudio() {
+  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  ctx = new AC();
+  master = ctx.createGain(); master.gain.value = volume; master.connect(ctx.destination);
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+export function setVolume(v) { volume = v; if (master) master.gain.value = v; }
+
+function tone(type, f0, f1, dur, vol, delay = 0) {
+  if (!ctx || vol <= 0.001) return;
+  const t = ctx.currentTime + delay, o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.02);
+}
+function noise(dur, vol, f0, f1, delay = 0) {
+  if (!ctx || vol <= 0.001) return;
+  const t = ctx.currentTime + delay, s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = noiseBuf; s.loop = true;
+  f.type = 'lowpass'; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + dur + 0.02);
+}
+
+// every effect takes a loudness 0..1 (used to make far-away sounds quieter)
+export const sfx = {
+  pistol(v = 1) { tone('square', 880, 180, 0.09, 0.22 * v); noise(0.06, 0.25 * v, 4000, 800); },
+  shotgun(v = 1) { noise(0.28, 0.7 * v, 2600, 250); tone('sawtooth', 160, 50, 0.18, 0.3 * v); },
+  rocket(v = 1) { noise(0.45, 0.35 * v, 500, 2400); tone('sawtooth', 220, 70, 0.3, 0.2 * v); },
+  grenade(v = 1) { tone('sine', 320, 90, 0.16, 0.5 * v); noise(0.05, 0.2 * v, 1200, 400); },
+  boom(v = 1) { noise(0.8, 0.95 * v, 1400, 50); tone('sine', 95, 28, 0.55, 0.7 * v); },
+  grapple() { tone('triangle', 280, 1300, 0.13, 0.3); noise(0.1, 0.12, 6000, 2000); },
+  nope() { tone('square', 180, 120, 0.1, 0.12); },
+  jump() { tone('sine', 300, 520, 0.09, 0.1); },
+  pickup() { tone('square', 660, 660, 0.07, 0.16); tone('square', 990, 990, 0.11, 0.16, 0.07); },
+  boost() { [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, 0.1, 0.22, i * 0.06)); },
+  hit() { tone('square', 1500, 1300, 0.045, 0.16); },
+  hurt() { tone('sawtooth', 240, 110, 0.16, 0.28); },
+  bonk(v = 1) { tone('sine', 520, 110, 0.28, 0.5 * v); tone('square', 260, 60, 0.2, 0.15 * v); },
+  tick() { tone('square', 1100, 1100, 0.025, 0.08); },
+  beep() { tone('square', 660, 660, 0.12, 0.2); },
+  go() { tone('square', 990, 990, 0.3, 0.25); tone('square', 1320, 1320, 0.3, 0.2, 0.05); },
+  win() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone('square', f, f, 0.14, 0.2, i * 0.11)); },
+  saved() { [784, 988, 1175, 1568].forEach((f, i) => tone('triangle', f, f, 0.16, 0.25, i * 0.09)); },
+};
