@@ -9,7 +9,7 @@ import { WebSocketServer } from 'ws';
 import { generateMap } from './shared/mapgen.js';
 import { World, stepProjectile, rayBox, PR, PH, EYE } from './shared/physics.js';
 import { WEAPONS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
-import { NavGrid, initBot, updateBot, BOT_NAMES } from './server/bots.js';
+import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -57,7 +57,7 @@ function newRoom(code, open) {
   return {
     code,
     phase: 'lobby', // lobby | playing | vote | results | final
-    settings: { open, map: 'random', size: 'medium', guns: 'random', bots: 3, skill: 'normal', rounds: 5, minutes: 3 },
+    settings: { open, map: 'random', size: 'medium', guns: 'random', bots: 3, skill: 'easy', rounds: 5, minutes: 3 },
     ents: new Map(), nextId: 1, hostId: 0,
     round: 0, map: null, world: null, nav: null, savedId: null,
     pickups: [], projs: [], nextProj: 1, roundGun: -1,
@@ -297,6 +297,8 @@ function spawnProj(owner, w, o, d) {
 function explode(p) {
   const W = WEAPONS[p.w];
   cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by });
+  const owner = G.ents.get(p.by); // a bot's rockets and grenades hit as softly as its difficulty says
+  const botMul = owner && owner.bot ? (SKILLS[G.settings.skill] || SKILLS.normal).dmg : 1;
   for (const e of [...G.ents.values()]) {
     if (!e.alive) continue;
     const dx = e.x - p.x, dy = e.y + 0.9 - p.y, dz = e.z - p.z, d = Math.hypot(dx, dy, dz);
@@ -304,7 +306,7 @@ function explode(p) {
     if (d > 0.8 && G.world.raycast(p.x, p.y, p.z, dx / d, dy / d, dz / d, d - 0.5)) continue; // behind cover
     const k = 1 - d / W.radius;
     if (e.bot) { const inv = 1 / (d || 1); e.vx += dx * inv * k * 14; e.vy += dy * inv * k * 14 + k * 5; e.vz += dz * inv * k * 14; e.onGround = false; }
-    damage(e, p.by, Math.max(8, W.dmg * Math.pow(k, 0.8)) * (e.id === p.by ? 0.35 : 1), p.w);
+    damage(e, p.by, Math.max(8, W.dmg * Math.pow(k, 0.8)) * (e.id === p.by ? 0.35 : botMul), p.w);
   }
 }
 
@@ -452,7 +454,7 @@ function applySettings(s) {
   if (['small', 'medium', 'large', 'random'].includes(s.size)) S.size = s.size;
   if (['random', 'fixed', 'roulette'].includes(s.guns)) S.guns = s.guns;
   if (Number.isInteger(s.bots) && s.bots >= 0 && s.bots <= 8) S.bots = s.bots;
-  if (['easy', 'normal', 'hard'].includes(s.skill)) S.skill = s.skill;
+  if (typeof s.skill === 'string' && Object.hasOwn(SKILLS, s.skill)) S.skill = s.skill;
   if (Number.isInteger(s.rounds) && s.rounds >= 1 && s.rounds <= 15) S.rounds = s.rounds;
   if (num(s.minutes) && s.minutes >= 1 && s.minutes <= 15) S.minutes = s.minutes;
 }

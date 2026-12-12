@@ -3,10 +3,19 @@
 import { stepPlayer, EYE } from '../shared/physics.js';
 import { BOOST_MUL } from '../shared/constants.js';
 
+// Bot difficulty levels, easiest first.
+//   jit   - how wobbly their aim is (bigger = they miss more)
+//   react - milliseconds before they start shooting after spotting someone
+//   rate  - how fast they shoot (1 = as fast as the gun allows)
+//   dmg   - how much of a gun's normal damage their hits do
+//   turn  - how quickly they can swing their aim around
+//   spd   - how fast they run (a player runs at 1)
 export const SKILLS = {
-  easy: { jit: 0.085, react: 750, rate: 0.55, dmg: 0.55, turn: 3.5 },
-  normal: { jit: 0.05, react: 430, rate: 0.8, dmg: 0.8, turn: 6 },
-  hard: { jit: 0.022, react: 220, rate: 1, dmg: 1, turn: 10 },
+  sleepy: { jit: 0.17, react: 1400, rate: 0.35, dmg: 0.3, turn: 2.2, spd: 0.7 },
+  easy: { jit: 0.115, react: 950, rate: 0.5, dmg: 0.45, turn: 3, spd: 0.8 },
+  normal: { jit: 0.075, react: 620, rate: 0.7, dmg: 0.65, turn: 4.5, spd: 0.88 },
+  hard: { jit: 0.042, react: 380, rate: 0.9, dmg: 0.9, turn: 7, spd: 0.92 },
+  spicy: { jit: 0.022, react: 220, rate: 1, dmg: 1, turn: 10, spd: 0.92 },
 };
 
 export const BOT_NAMES = ['Sir Bonks-a-Lot', 'Noodle', 'Beep Boop', 'Captain Wobble', 'Pickles', 'Disco Dave', 'Waffles', 'Mr. Zoom',
@@ -260,7 +269,7 @@ export function updateBot(b, G, dt, now, live, api) {
   const had = !!b.grapple;
   stepPlayer(G.world, b, {
     wx, wz, jump,
-    speed: (now < b.boosts[0] ? BOOST_MUL[0] : 1) * 0.92,
+    speed: (now < b.boosts[0] ? BOOST_MUL[0] : 1) * sk.spd,
     jumpMul: now < b.boosts[1] ? BOOST_MUL[1] : 1,
     grav: now < b.boosts[2] ? BOOST_MUL[2] : 1,
     hang: false,

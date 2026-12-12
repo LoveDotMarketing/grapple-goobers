@@ -51,7 +51,9 @@ Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need
   - *Scattered - random:* guns appear in a random set of key spots, random types.
   - *Scattered - fixed:* every key spot always has its own gun.
   - *Roulette:* everybody gets the same random gun for the round; it changes next round.
-- **AI bots:** 0-8, with easy / normal / hard brains.
+- **AI bots:** 0-8.
+- **Bot difficulty:** Sleepy, Easy (the default), Normal, Hard or Spicy. Easier bots run slower,
+  take longer to start shooting, miss more and do less damage.
 - **Rounds** and **round length.**
 
 Guns: Pistol "Pew Pew", Shotgun "Ka-Blammo", Rocket Launcher "Big Whoosh", Grenade Launcher "Bloop Tube".
