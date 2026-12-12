@@ -603,6 +603,17 @@ wss.on('connection', ws => {
 // A little ping keeps quiet connections (someone waiting in a lobby) from being dropped.
 setInterval(() => { for (const c of wss.clients) if (c.readyState === 1) c.ping(); }, 25000);
 
+// When the host stops the server (a new version going live, or Ctrl+C), shut down politely
+// with a normal exit, so it is not reported as a crash.
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    console.log(`Got ${sig}, shutting down.`);
+    for (const c of wss.clients) c.close(1001);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1500).unref();
+  });
+}
+
 server.listen(PORT, () => {
   console.log('\n  GRAPPLE GOOBERS server is running!\n');
   console.log(`  On this PC:        http://localhost:${PORT}`);
