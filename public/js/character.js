@@ -17,6 +17,21 @@ const cyl = (rt, rb, h, seg = 14) => geo(`c${rt},${rb},${h},${seg}`, () => new T
 const cone = (r, h, seg = 14) => geo(`k${r},${h},${seg}`, () => new THREE.ConeGeometry(r, h, seg));
 const tor = (r, t) => geo(`t${r},${t}`, () => new THREE.TorusGeometry(r, t, 8, 20));
 
+// Cartoon outline: a slightly bigger, inside-out, dark copy of a shape. Only its rim shows around the real shape.
+// One shared material, so the whole effect can be switched off at once (OUTLINE.visible = false).
+export const OUTLINE = new THREE.MeshBasicMaterial({ color: 0x2b1b4b, side: THREE.BackSide });
+const sizeV = new THREE.Vector3();
+export function outline(m, thick = 0.022) {
+  const g = m.geometry;
+  if (!g.boundingBox) g.computeBoundingBox();
+  g.boundingBox.getSize(sizeV);
+  const sx = sizeV.x * Math.abs(m.scale.x), sy = sizeV.y * Math.abs(m.scale.y), sz = sizeV.z * Math.abs(m.scale.z);
+  if (Math.max(sx, sy, sz) < thick * 7) return; // too tiny to bother (pupils and the like)
+  const o = new THREE.Mesh(g, OUTLINE);
+  o.scale.set(1 + 2 * thick / Math.max(sx, 0.01), 1 + 2 * thick / Math.max(sy, 0.01), 1 + 2 * thick / Math.max(sz, 0.01));
+  m.add(o);
+}
+
 // add a mesh: o = { r: [rx,ry,rz], s: [sx,sy,sz] }
 function add(parent, g, color, x = 0, y = 0, z = 0, o) {
   const m = new THREE.Mesh(g, mat(color));
@@ -24,6 +39,7 @@ function add(parent, g, color, x = 0, y = 0, z = 0, o) {
   if (o && o.r) m.rotation.set(o.r[0], o.r[1], o.r[2]);
   if (o && o.s) m.scale.set(o.s[0], o.s[1], o.s[2]);
   m.castShadow = true;
+  outline(m);
   parent.add(m);
   return m;
 }

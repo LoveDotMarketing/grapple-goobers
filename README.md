@@ -41,7 +41,8 @@ Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need
 | Right click / E | Grapple zip - hold to fly to the spot, keep holding to hang there |
 | 1-4 / mouse wheel | Swap guns |
 | Tab | Scores |
-| Esc | Menu (mouse speed, volume, shadows) |
+| Esc | Menu (mouse speed, volume, shadows, cartoon outlines) |
+| K | Vote to skip a monster round |
 
 ## Game setup options (host)
 

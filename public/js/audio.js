@@ -48,6 +48,8 @@ export const sfx = {
   beep() { tone('square', 660, 660, 0.12, 0.2); },
   go() { tone('square', 990, 990, 0.3, 0.25); tone('square', 1320, 1320, 0.3, 0.2, 0.05); },
   win() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone('square', f, f, 0.14, 0.2, i * 0.11)); },
+  land(v = 1) { tone('sine', 150, 55, 0.12, 0.28 * v); noise(0.07, 0.12 * v, 500, 120); },
+  stomp(v = 1) { tone('sine', 75, 28, 0.4, 0.75 * v); noise(0.3, 0.5 * v, 320, 60); },
   crumble(v = 1) { noise(0.5, 0.5 * v, 900, 120); tone('square', 140, 50, 0.25, 0.18 * v); },
   charge(v = 1) { tone('sawtooth', 180, 1400, 1.1, 0.16 * v); },
   laser(v = 1) { tone('sawtooth', 1500, 500, 1.2, 0.2 * v); tone('square', 90, 70, 1.2, 0.14 * v); noise(1.2, 0.18 * v, 5000, 1500); },

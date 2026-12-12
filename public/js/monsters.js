@@ -1,7 +1,7 @@
 // Monster models: giant silly beasts built from simple shapes, like the Goobers.
 // They face -Z with their feet at y = 0 and are modelled at full giant size (minis are scaled down).
 import * as THREE from 'three';
-import { mat } from './character.js';
+import { mat, outline } from './character.js';
 import { MONSTERS, MINI_SCALE } from '/shared/constants.js';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1), SPH = new THREE.SphereGeometry(1, 18, 14), CYL = new THREE.CylinderGeometry(1, 1, 1, 16), CONE = new THREE.ConeGeometry(1, 1, 14);
@@ -14,6 +14,7 @@ function part(parent, geo, color, s, p, r) {
   m.scale.set(s[0], s[1], s[2]); m.position.set(p[0], p[1], p[2]);
   if (r) m.rotation.set(r[0], r[1], r[2]);
   m.castShadow = true;
+  if (typeof color === 'number') outline(m, 0.11); // not the glowing eyes
   parent.add(m);
   return m;
 }
@@ -25,6 +26,7 @@ function limb(parent, a, b, thick, color) {
   m.lookAt(V.set(b[0], b[1], b[2]).add(parent.getWorldPosition(new THREE.Vector3())));
   m.scale.set(thick, thick, len);
   m.castShadow = true;
+  outline(m, 0.11);
   parent.add(m);
   return m;
 }
@@ -126,6 +128,8 @@ export function animateMonster(ud, walk, phase, t, laser) {
   for (const s of ud.swing) s.o.rotation[s.axis] = Math.sin(phase + s.phase) * s.amp * (0.25 + walk * 0.75);
   ud.body.position.y = Math.abs(Math.sin(phase)) * 0.25 * walk + Math.sin(t * 1.7) * 0.06;
   ud.body.rotation.z = Math.sin(phase) * 0.03 * walk;
+  const sq = Math.pow(1 - Math.abs(Math.sin(phase)), 2) * 0.07 * walk; // squash a little on every footfall
+  ud.body.scale.set(1 + sq * 0.5, 1 - sq, 1 + sq * 0.5);
   const k = laser === 2 ? 1.7 + Math.sin(t * 40) * 0.2 : laser === 1 ? 1 + ((t * 5) % 1) * 0.8 : 1;
   for (const e of ud.eyes) { const b = e.userData.b || (e.userData.b = e.scale.x); e.scale.setScalar(b * k); }
 }

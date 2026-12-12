@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE } from '/shared/physics.js';
 import { WEAPONS, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE } from '/shared/constants.js';
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
-import { buildCharacter, animateCharacter, buildGun } from './character.js';
+import { buildCharacter, animateCharacter, buildGun, OUTLINE } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
 import { FX, CONFETTI } from './fx.js';
 import { sfx, initAudio, setVolume } from './audio.js';
@@ -16,7 +16,8 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const angDiff = (a, b) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; };
 const rnd = n => (Math.random() * n) | 0;
 
-const opts = Object.assign({ sens: 1, vol: 0.6, shadows: true }, load('gg_opts', {}));
+const opts = Object.assign({ sens: 1, vol: 0.6, shadows: true, outlines: true }, load('gg_opts', {}));
+OUTLINE.visible = !!opts.outlines;
 const look = { h: rnd(PART_COUNT), t: rnd(PART_COUNT), l: rnd(PART_COUNT) };
 {
   const sv = load('gg_look', null);
@@ -72,7 +73,7 @@ const S = {
   stepOff: 0, kick: 0, shake: 0, fov: 80, deathAt: null, respawnAt: 0, lastCount: -1, lastSec: -1,
   canVote: false, voted: false, scoresShown: false, lastSend: 0, frameNo: 0, last: false,
   // monster rounds: mode is 'pvp' or 'boss', fx is this round's twist ('bonus' or 'minis')
-  mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
+  dip: 0, mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
 };
 const me = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false, grapple: null, grappleT: 0, yaw: 0, pitch: 0,
@@ -164,7 +165,7 @@ function getRemote(id) {
   tag.position.y = 2.3; g.add(tag);
   g.visible = false; scene.add(g);
   r = { id, g, ud: g.userData, rope: makeRope(), x: 0, y: 0, z: 0, yaw: 0, pitch: 0, tx: 0, ty: 0, tz: 0, tyaw: 0, tpitch: 0, alive: false, fresh: true, cur: -1, grap: null, phase: 0, flags: 0, hp: MAX_HP };
-  r.tag = tag; r.rag = null;
+  r.tag = tag; r.rag = null; r.sq = 0; r.sqV = 0; r.fall = 0; // sq = how stretched (+) or squashed (-) the Goober is
   S.players.set(id, r);
   return r;
 }
@@ -190,6 +191,7 @@ function startRag(o, x, y, z, from, w) {
   let dx = from ? x - from.x : 0, dz = from ? z - from.z : 0;
   const d = Math.hypot(dx, dz);
   if (d < 0.05) { const a = Math.random() * Math.PI * 2; dx = Math.cos(a); dz = Math.sin(a); } else { dx /= d; dz /= d; }
+  o.g.scale.set(1, 1, 1);
   o.rag = { x, y: y + 0.9, z, vx: dx * power, vy: power * 0.75 + 2, vz: dz * power, sx: (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 6), sz: (Math.random() - 0.5) * 10, t: 0, rest: false };
 }
 function stepRag(o, dt, t) {
@@ -263,6 +265,12 @@ function updateMobs(dt, t) {
     o.x += (o.tx - o.x) * k; o.y += (o.ty - o.y) * k; o.z += (o.tz - o.z) * k; o.yaw += angDiff(o.yaw, o.tyaw) * k;
     const sp = Math.hypot(o.x - px, o.z - pz) / Math.max(dt, 1e-4);
     o.phase += sp * dt * (o.mini ? 3.2 : 1.1);
+    const stepN = Math.floor(o.phase / Math.PI);
+    if (!o.mini && stepN !== o.stepN) { // a giant foot comes down
+      o.stepN = stepN;
+      const v = volAt(o.x, o.y, o.z);
+      if (v > 0.03) { sfx.stomp(v); if (me.alive) S.shake = Math.min(1, S.shake + v * 0.55); }
+    }
     o.flash = Math.max(0, o.flash - dt * 6);
     o.g.visible = true;
     o.g.position.set(o.x, o.y, o.z); o.g.rotation.y = o.yaw;
@@ -413,6 +421,8 @@ const H = {
     } else if (m.by === S.id) { UI.hitMarker(m.hp <= 0); sfx.hit(); }
     const o = S.mobs.get(m.to);
     if (o) { o.flash = 1; o.hp = m.hp; }
+    const hitR = S.players.get(m.to);
+    if (hitR) hitR.sqV -= 2.6; // flinch
   },
   mdead(m) { // a monster got bonked
     const o = S.mobs.get(m.id), name = S.mobNames.get(m.id) || 'a monster';
@@ -463,6 +473,7 @@ const H = {
     const r = getRemote(m.id);
     if (!r) return;
     r.x = r.tx = m.x; r.y = r.ty = m.y; r.z = r.tz = m.z; r.yaw = r.tyaw = m.yaw; r.alive = true; r.fresh = false; r.flags = 33;
+    r.sq = -0.45; r.sqV = 0; r.fall = 0; // pop up like a jack-in-the-box
     fx.burst(m.x, m.y + 1, m.z, 14, [0xffffff, 0xfff3a8], 4, 0.6, 0.12, 2);
   },
   proj(m) {
@@ -615,6 +626,8 @@ $('oSens').value = opts.sens; $('oVol').value = opts.vol; $('oShadow').checked =
 $('oSens').oninput = e => { opts.sens = Number(e.target.value); store('gg_opts', opts); };
 $('oVol').oninput = e => { opts.vol = Number(e.target.value); setVolume(opts.vol); store('gg_opts', opts); };
 $('oShadow').onchange = e => { opts.shadows = e.target.checked; sun.castShadow = opts.shadows; store('gg_opts', opts); };
+$('oOutline').checked = !!opts.outlines;
+$('oOutline').onchange = e => { opts.outlines = e.target.checked; OUTLINE.visible = opts.outlines; store('gg_opts', opts); };
 
 // ---------------- my player ----------------
 const aim = { x: 0, y: 0, z: -1 };
@@ -645,7 +658,7 @@ function updateMe(dt, now) {
   if (!wantG) { me.gHeld = false; if (me.grapple) { me.grapple = null; me.grappleReady = now + 350; } }
   if (me.grapple && K.Space && !me.jumpHeld) { me.grapple = null; me.grappleReady = now + 350; me.vy += 6; }
 
-  const had = !!me.grapple, wasGround = me.onGround, py = me.y;
+  const had = !!me.grapple, wasGround = me.onGround, py = me.y, pvy = me.vy;
   stepPlayer(S.world, me, {
     wx, wz, jump: !!K.Space,
     speed: now < me.boosts[0] ? BOOST_MUL[0] : 1,
@@ -655,6 +668,7 @@ function updateMe(dt, now) {
   }, dt);
   if (had && !me.grapple) me.grappleReady = now + 350;
   if (wasGround && K.Space && me.vy > 4 && !had) sfx.jump();
+  if (!wasGround && me.onGround && pvy < -7) { S.dip = Math.min(1, -pvy / 20); sfx.land(S.dip); } // thump down
   // smooth out the camera when walking up steps
   const rise = me.y - py;
   if (wasGround && me.onGround && rise > 0.07 && rise < 0.7) S.stepOff -= rise;
@@ -718,8 +732,17 @@ function updateRemotes(dt, t) {
     if (S.phase !== 'playing') { r.g.visible = false; r.rope.visible = false; continue; }
     if (!r.alive) { r.rope.visible = false; if (r.rag) stepRag(r, dt, t); else r.g.visible = false; continue; }
     if (r.rag) endRag(r);
-    const k = Math.min(1, dt * 14), ox = r.x, oz = r.z;
+    const k = Math.min(1, dt * 14), ox = r.x, oz = r.z, oy = r.y;
     r.x += (r.tx - r.x) * k; r.y += (r.ty - r.y) * k; r.z += (r.tz - r.z) * k;
+    // squash and stretch: a springy value that stretches while flying or falling and squashes on landing
+    const vy = (r.y - oy) / Math.max(dt, 1e-4);
+    if (vy < -3) r.fall = Math.max(r.fall, -vy);
+    else if (vy > -1.5 && r.fall > 0) { if (r.fall > 6) r.sqV -= Math.min(5, r.fall * 0.3); r.fall = 0; }
+    const want = Math.abs(vy) > 2 ? Math.min(0.22, Math.abs(vy) * 0.012) : 0;
+    r.sqV += ((want - r.sq) * 160 - r.sqV * 13) * dt;
+    r.sq = clamp(r.sq + r.sqV * dt, -0.45, 0.35);
+    const sy = 1 + r.sq, sxz = 1 / Math.sqrt(sy);
+    r.g.scale.set(sxz, sy, sxz);
     r.yaw += angDiff(r.yaw, r.tyaw) * k; r.pitch += (r.tpitch - r.pitch) * k;
     const sp = Math.hypot(r.x - ox, r.z - oz) / Math.max(dt, 1e-4);
     r.phase += sp * dt * 2.4;
@@ -755,8 +778,9 @@ function updateCamera(dt, now, t) {
   if (S.phase === 'playing' && me.alive) {
     S.stepOff *= Math.exp(-dt * 14);
     S.shake = Math.max(0, S.shake - dt * 2.5);
+    S.dip *= Math.exp(-dt * 8);
     const sh = S.shake * 0.12;
-    camera.position.set(me.x + (Math.random() - 0.5) * sh, me.y + EYE + S.stepOff + (Math.random() - 0.5) * sh, me.z + (Math.random() - 0.5) * sh);
+    camera.position.set(me.x + (Math.random() - 0.5) * sh, me.y + EYE + S.stepOff - S.dip * 0.24 + (Math.random() - 0.5) * sh, me.z + (Math.random() - 0.5) * sh);
     camera.rotation.set(me.pitch, me.yaw, 0);
     const sp = Math.hypot(me.vx, me.vz);
     const tf = 80 + (now < me.boosts[0] ? 6 : 0) + (me.grapple ? 6 : 0) + clamp((sp - 10) * 0.5, 0, 8);
@@ -766,7 +790,7 @@ function updateCamera(dt, now, t) {
     // gun in hand
     S.kick = Math.max(0, S.kick - dt * 7);
     const bob = me.onGround ? Math.sin(t * 11) * Math.min(1, sp / 8) * 0.012 : 0;
-    vm.position.set(0.23, -0.2 + bob - S.kick * 0.015, -0.7 + S.kick * 0.08);
+    vm.position.set(0.23, -0.2 + bob - S.kick * 0.015 - S.dip * 0.07, -0.7 + S.kick * 0.08);
     vm.rotation.set(S.kick * 0.22, 0, 0);
     if (me.grapple) { const m = muzzlePos(); setRope(myRope, m.x, m.y, m.z, me.grapple.x, me.grapple.y, me.grapple.z); } else myRope.visible = false;
   } else if (S.phase === 'playing' && S.deathAt) {
