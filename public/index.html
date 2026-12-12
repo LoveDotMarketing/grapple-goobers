@@ -53,6 +53,29 @@
     </div>
   </div>
 
+  <!-- ============ room picker ============ -->
+  <div id="rooms" class="screen hidden">
+    <div class="wrap">
+      <h1 class="logo small"><span>Grapple</span> <span>Goobers</span></h1>
+      <div id="roomsMsg"></div>
+      <div class="cols">
+        <div class="card">
+          <h3>Start a room</h3>
+          <button id="mkOpen" class="mid wide">🌍 New open room</button>
+          <p class="hint">Shows in the list. Anyone can hop in.</p>
+          <button id="mkPriv" class="mid wide priv">🔒 New private room</button>
+          <p class="hint">Hidden. Only people with your room code can join.</p>
+          <h3 class="gap">Got a room code?</h3>
+          <div class="codeRow"><input id="codeIn" maxlength="4" placeholder="ABCD" autocomplete="off" spellcheck="false" aria-label="Room code"><button id="codeGo" class="mid yes">Join</button></div>
+        </div>
+        <div class="card">
+          <h3>Open rooms</h3>
+          <ul id="rlist"></ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ============ lobby ============ -->
   <div id="lobby" class="screen hidden">
     <div class="wrap">
@@ -60,12 +83,18 @@
       <div id="lobbyNote"></div>
       <div class="cols">
         <div class="card">
-          <h3>Goobers in the lobby</h3>
+          <div id="roomTag"></div>
+          <h3>Goobers in the room</h3>
           <ul id="plist"></ul>
           <div id="invite"></div>
+          <button id="leaveBtn" class="mini leave">🚪 Leave room</button>
         </div>
         <div class="card">
           <h3>Game setup <small id="hostNote"></small></h3>
+          <label class="opt">Room <select id="sOpen">
+            <option value="1">🌍 Open - shows in the room list</option>
+            <option value="0">🔒 Private - join by code only</option>
+          </select></label>
           <label class="opt">Map <span><select id="sMap"></select><button id="delMap" class="mini" title="Delete this saved map">🗑️</button></span></label>
           <label class="opt">Map size <select id="sSize">
             <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option><option value="random">Surprise me</option>
@@ -103,6 +132,7 @@
       <label class="opt">Volume <input type="range" id="oVol" min="0" max="1" step="0.05"></label>
       <label class="opt">Shadows <input type="checkbox" id="oShadow"></label>
       <button id="resumeBtn" class="big">PLAY</button>
+      <div class="pauseRoom"><span id="pauseCode"></span><button id="leaveBtn2" class="mini leave">🚪 Leave room</button></div>
     </div>
   </div>
 

@@ -65,7 +65,7 @@ window.addEventListener('resize', resize); resize();
 
 // ---------------- state ----------------
 const S = {
-  ws: null, id: 0, phase: 'title', host: 0, urls: [], settings: {}, saved: [], roster: new Map(),
+  ws: null, id: 0, code: '', phase: 'title', host: 0, urls: [], settings: {}, saved: [], roster: new Map(),
   map: null, world: null, wm: null, pickups: [], projs: new Map(), players: new Map(),
   roundEnd: 0, warmEnd: 0, phaseEnd: 0, guns: 'random', roundGun: -1, locked: false, inRound: false,
   stepOff: 0, kick: 0, shake: 0, fov: 80, deathAt: null, respawnAt: 0, lastCount: -1, lastSec: -1,
@@ -90,27 +90,44 @@ const title = UI.initTitle(look, load('gg_name', '') || UI.sillyName(), (name, l
   title.msg('Connecting…');
   connect(name);
 });
+UI.initRooms({
+  onCreate: open => { initAudio(); send({ t: 'create', open }); },
+  onJoin: code => { initAudio(); send({ t: 'join', code }); },
+});
 UI.initLobby({
   onSet: s => send({ t: 'set', s }),
   onStart: () => { initAudio(); send({ t: 'start' }); lock(); },
   onDel: id => send({ t: 'del', id }),
+  onLeave: () => send({ t: 'leave' }),
 });
+// While the room picker is showing, keep its list of open rooms fresh.
+setInterval(() => { if (S.phase === 'rooms') send({ t: 'list' }); }, 3000);
 
 function connect(name) {
   if (S.ws && S.ws.readyState <= 1) return;
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
   S.ws = ws;
-  ws.onopen = () => send({ t: 'hello', name, look });
+  // A link like /?room=ABCD drops you straight into that room.
+  ws.onopen = () => send({ t: 'hello', name, look, room: new URLSearchParams(location.search).get('room') || '' });
   ws.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
-    if (m.t === 'full') { S.full = true; title.msg('The game is full right now (16 Goobers). Try again in a bit!'); return; }
     const h = H[m.t];
     if (h) h(m);
   };
   ws.onclose = () => {
-    if (S.id) { exitLock(); UI.show('pause', false); UI.show('lost'); }
-    else if (!S.full) title.msg('Could not reach the game server. Is it running?');
+    if (S.id || S.phase === 'rooms') { exitLock(); UI.show('pause', false); UI.show('lost'); }
+    else title.msg('Could not reach the game server. Is it running?');
   };
+}
+
+// Tidy up after leaving a room, so the room picker starts from a clean slate.
+function leaveCleanup() {
+  S.id = 0; S.code = ''; S.inRound = false; S.scoresShown = false;
+  S.roster.clear();
+  for (const id of [...S.players.keys()]) removeRemote(id);
+  me.alive = false; me.grapple = null; myRope.visible = false; mouse.l = mouse.r = false;
+  exitLock();
+  for (const id of ['hud', 'lobby', 'roundEnd', 'final', 'pause', 'dead', 'scores']) UI.show(id, false);
 }
 
 // ---------------- world + players ----------------
@@ -214,9 +231,20 @@ const refresh = () => {
 const inGameView = () => S.map && !$('hud').classList.contains('hidden');
 
 const H = {
+  rooms(m) { // the room picker: shown after GO, and again after leaving a room
+    if (S.id) leaveCleanup();
+    S.phase = 'rooms';
+    const now = performance.now();
+    if (m.err) { S.roomsErr = m.err; S.roomsErrUntil = now + 7000; }
+    title.stop(); UI.show('title', false); UI.show('rooms');
+    UI.renderRooms(m.list, now < (S.roomsErrUntil || 0) ? S.roomsErr : '');
+    if (location.search) history.replaceState(null, '', location.pathname);
+  },
   welcome(m) {
-    S.id = m.id; S.phase = m.phase; S.settings = m.settings; S.saved = m.saved; S.urls = m.urls; S.host = m.host;
-    title.stop(); UI.show('title', false); UI.show('lobby'); UI.renderLobby(S);
+    S.id = m.id; S.code = m.code; S.phase = m.phase; S.settings = m.settings; S.saved = m.saved; S.urls = m.urls; S.host = m.host;
+    S.roomsErrUntil = 0;
+    history.replaceState(null, '', '?room=' + m.code);
+    title.stop(); UI.show('title', false); UI.show('rooms', false); UI.show('lobby'); UI.renderLobby(S);
   },
   roster(m) {
     S.host = m.host;
@@ -342,7 +370,9 @@ const H = {
   voteResult(m) {
     if (!inGameView()) return;
     $('voteBox').classList.add('voted'); S.voted = true;
-    $('voteTally').textContent = m.saved ? `💾 Saved! "${m.name}" is now in your Map list.` : `🗑️ ${m.yes} to ${m.no} - this map blows away in the wind.`;
+    $('voteTally').textContent = m.saved ? `💾 Saved! "${m.name}" is now in your Map list.`
+      : m.full ? '📚 The saved-map shelf is full! Delete an old map in the lobby to make room.'
+      : `🗑️ ${m.yes} to ${m.no} - this map blows away in the wind.`;
     if (m.saved) sfx.saved();
     S.phaseEnd = 0;
   },

@@ -15,7 +15,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const MAPS = path.join(DATA, 'maps');
-const MAX_HUMANS = 16; // keeps a public server from being flooded
+const MAX_HUMANS = 16;  // players per room
+const MAX_ROOMS = 40;   // rooms at once (keeps a public server from being flooded)
+const MAX_SAVED = 200;  // saved maps kept on disk
+const MAX_SOCKETS = 400;
 fs.mkdirSync(MAPS, { recursive: true });
 
 // ---------------- static files ----------------
@@ -44,26 +47,43 @@ const server = http.createServer((req, res) => {
 });
 
 // ---------------- game state ----------------
-const G = {
-  phase: 'lobby', // lobby | playing | vote | results | final
-  settings: { map: 'random', size: 'medium', guns: 'random', bots: 3, skill: 'normal', rounds: 5, minutes: 3 },
-  ents: new Map(), nextId: 1, hostId: 0,
-  round: 0, map: null, world: null, nav: null, savedId: null,
-  pickups: [], projs: [], nextProj: 1, roundGun: -1,
-  endsAt: 0, warmUntil: 0, phaseUntil: 0, votes: new Map(), voteOpen: false,
-  saved: [],
-};
+// Every room is its own little game. `G` always points at the room being worked on:
+// it is set before any room logic runs (each tick, each message, each join or leave).
+const rooms = new Map(); // room code -> room
+let G = null;
+const SAVED = [];        // saved maps, shared by every room
+
+function newRoom(code, open) {
+  return {
+    code,
+    phase: 'lobby', // lobby | playing | vote | results | final
+    settings: { open, map: 'random', size: 'medium', guns: 'random', bots: 3, skill: 'normal', rounds: 5, minutes: 3 },
+    ents: new Map(), nextId: 1, hostId: 0,
+    round: 0, map: null, world: null, nav: null, savedId: null,
+    pickups: [], projs: [], nextProj: 1, roundGun: -1,
+    endsAt: 0, warmUntil: 0, phaseUntil: 0, votes: new Map(), voteOpen: false, snapAcc: 0,
+  };
+}
+// No vowels, so a random code can never spell a word.
+const CODE_CHARS = 'BCDFGHJKMNPQRSTVWXZ';
+function newCode() {
+  for (;;) {
+    let c = '';
+    for (let i = 0; i < 4; i++) c += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    if (!rooms.has(c)) return c;
+  }
+}
 
 function loadSaved() {
-  G.saved = [];
+  SAVED.length = 0;
   for (const f of fs.readdirSync(MAPS)) {
     if (!f.endsWith('.json')) continue;
     try {
       const m = JSON.parse(fs.readFileSync(path.join(MAPS, f), 'utf8'));
-      G.saved.push({ id: m.id, name: m.name, size: m.size, at: m.savedAt || 0 });
+      SAVED.push({ id: m.id, name: m.name, size: m.size, at: m.savedAt || 0 });
     } catch { /* skip broken file */ }
   }
-  G.saved.sort((a, b) => a.at - b.at);
+  SAVED.sort((a, b) => a.at - b.at);
 }
 loadSaved();
 
@@ -76,6 +96,19 @@ function send(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o
 function cast(obj, exceptId) {
   const s = JSON.stringify(obj);
   for (const e of G.ents.values()) if (e.ws && e.id !== exceptId && e.ws.readyState === 1) e.ws.send(s);
+}
+function castAll(obj) { // to every player in every room
+  const s = JSON.stringify(obj);
+  for (const r of rooms.values()) for (const e of r.ents.values()) if (e.ws && e.ws.readyState === 1) e.ws.send(s);
+}
+function roomList() { // the open rooms, for the room picker
+  const out = [];
+  for (const r of rooms.values()) {
+    if (!r.settings.open) continue;
+    const hs = [...r.ents.values()].filter(e => !e.bot), host = r.ents.get(r.hostId);
+    out.push({ code: r.code, host: host ? host.name : '', n: hs.length, max: MAX_HUMANS, playing: r.phase !== 'lobby' });
+  }
+  return out.sort((a, b) => b.n - a.n).slice(0, 30);
 }
 
 function makeEnt(name, look, bot, ws) {
@@ -160,7 +193,7 @@ function nextRound() {
   const s = G.settings;
   let map = null; G.savedId = null;
   if (s.map !== 'random') {
-    const pool = s.map === 'shuffle' ? G.saved : G.saved.filter(m => m.id === s.map);
+    const pool = s.map === 'shuffle' ? SAVED : SAVED.filter(m => m.id === s.map);
     if (pool.length) {
       const m = pool[rand(pool.length)];
       try { map = JSON.parse(fs.readFileSync(path.join(MAPS, m.id + '.json'), 'utf8')).map; G.savedId = m.id; } catch { map = null; }
@@ -203,17 +236,18 @@ function finishVote() {
   if (G.voteOpen) {
     const { yes, no } = tally();
     let saved = false;
-    if (yes > no) {
+    const full = yes > no && SAVED.length >= MAX_SAVED;
+    if (yes > no && !full) {
       try {
         const id = Date.now().toString(36) + rand(1296).toString(36);
         const rec = { id, name: G.map.name, size: G.map.size, savedAt: Date.now(), map: G.map };
         fs.writeFileSync(path.join(MAPS, id + '.json'), JSON.stringify(rec));
-        G.saved.push({ id, name: rec.name, size: rec.size, at: rec.savedAt });
+        SAVED.push({ id, name: rec.name, size: rec.size, at: rec.savedAt });
         saved = true;
-        cast({ t: 'saved', saved: G.saved });
+        castAll({ t: 'saved', saved: SAVED });
       } catch (err) { console.error('Could not save map:', err.message); }
     }
-    cast({ t: 'voteResult', saved, name: G.map.name, yes, no });
+    cast({ t: 'voteResult', saved, full, name: G.map.name, yes, no });
   }
   G.voteOpen = false;
   if (G.round >= G.settings.rounds) {
@@ -360,10 +394,16 @@ function respawn(e) {
 }
 
 // ---------------- main loop ----------------
-let lastTick = Date.now(), snapAcc = 0;
+let lastTick = Date.now();
 function tick() {
   const now = Date.now(), dt = Math.min(0.1, (now - lastTick) / 1000);
   lastTick = now;
+  for (const room of [...rooms.values()]) {
+    G = room;
+    try { tickRoom(now, dt); } catch (err) { console.error('tick error', err); }
+  }
+}
+function tickRoom(now, dt) {
   if (G.phase === 'playing') {
     const live = now >= G.warmUntil;
     for (const e of [...G.ents.values()]) {
@@ -374,9 +414,9 @@ function tick() {
     }
     stepProjs(dt);
     doPickups(now);
-    snapAcc += dt;
-    if (snapAcc >= 0.05) {
-      snapAcc = 0;
+    G.snapAcc += dt;
+    if (G.snapAcc >= 0.05) {
+      G.snapAcc = 0;
       const p = [];
       for (const e of G.ents.values()) {
         let fl = (e.alive ? 1 : 0) | (e.grapple ? 2 : 0) | (now < e.safeUntil ? 32 : 0);
@@ -395,7 +435,7 @@ function tick() {
     if (now >= G.phaseUntil) toLobby();
   }
 }
-setInterval(() => { try { tick(); } catch (err) { console.error('tick error', err); } }, 33);
+setInterval(tick, 33);
 
 // ---------------- network ----------------
 const num = v => typeof v === 'number' && Number.isFinite(v);
@@ -407,7 +447,8 @@ const cleanLook = l => {
 
 function applySettings(s) {
   const S = G.settings;
-  if (s.map === 'random' || s.map === 'shuffle' || G.saved.some(m => m.id === s.map)) S.map = s.map;
+  if (typeof s.open === 'boolean') S.open = s.open;
+  if (s.map === 'random' || s.map === 'shuffle' || SAVED.some(m => m.id === s.map)) S.map = s.map;
   if (['small', 'medium', 'large', 'random'].includes(s.size)) S.size = s.size;
   if (['random', 'fixed', 'roulette'].includes(s.guns)) S.guns = s.guns;
   if (Number.isInteger(s.bots) && s.bots >= 0 && s.bots <= 8) S.bots = s.bots;
@@ -416,26 +457,69 @@ function applySettings(s) {
   if (num(s.minutes) && s.minutes >= 1 && s.minutes <= 15) S.minutes = s.minutes;
 }
 
+const cleanCode = c => String(c || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+const sendRooms = (ws, err) => send(ws, { t: 'rooms', list: roomList(), err: err || '' });
+
+function joinRoom(ws, room) {
+  G = room;
+  if (humans().length >= MAX_HUMANS) { sendRooms(ws, `Room ${room.code} is full (${MAX_HUMANS} Goobers). Try another one!`); return; }
+  const ent = makeEnt(ws.who.name, ws.who.look, false, ws);
+  G.ents.set(ent.id, ent); ws.ent = ent; ws.room = room;
+  if (!G.hostId) G.hostId = ent.id;
+  send(ws, { t: 'welcome', id: ent.id, code: G.code, phase: G.phase, settings: G.settings, saved: SAVED, urls: lanUrls(), host: G.hostId });
+  cast(roster());
+  if (G.phase === 'playing') {
+    resetForSpawn(ent); placeAtSpawn(ent);
+    send(ws, roundMsg(ent));
+    cast(spawnMsg(ent), ent.id);
+  }
+  console.log(`${ent.name} joined room ${G.code} (${humans().length} player(s), ${rooms.size} room(s))`);
+}
+
+function leaveRoom(ws) {
+  const e = ws.ent, room = ws.room;
+  ws.ent = null; ws.room = null;
+  if (!e || !room) return;
+  G = room;
+  G.ents.delete(e.id); G.votes.delete(e.id);
+  const hs = humans();
+  console.log(`${e.name} left room ${G.code} (${hs.length} player(s))`);
+  if (!hs.length) { rooms.delete(G.code); return; } // an empty room closes
+  if (G.hostId === e.id) G.hostId = hs[0].id;
+  cast(roster());
+}
+
 function onMessage(ws, m) {
-  const e = ws.ent;
   if (m.t === 'hello') {
-    if (e) return;
-    if (humans().length >= MAX_HUMANS) { send(ws, { t: 'full' }); ws.close(); return; }
-    const name =String(m.name || 'Goober').replace(/[<>&]/g, '').trim().slice(0, 16) || 'Goober';
-    const ent = makeEnt(name, cleanLook(m.look), false, ws);
-    G.ents.set(ent.id, ent); ws.ent = ent;
-    if (!G.hostId) G.hostId = ent.id;
-    send(ws, { t: 'welcome', id: ent.id, phase: G.phase, settings: G.settings, saved: G.saved, urls: lanUrls(), host: G.hostId });
-    cast(roster());
-    if (G.phase === 'playing') {
-      resetForSpawn(ent); placeAtSpawn(ent);
-      send(ws, roundMsg(ent));
-      cast(spawnMsg(ent), ent.id);
-    }
-    console.log(`${name} joined (${humans().length} player(s))`);
+    if (ws.who) return;
+    const name = String(m.name || 'Goober').replace(/[<>&]/g, '').trim().slice(0, 16) || 'Goober';
+    ws.who = { name, look: cleanLook(m.look) };
+    const code = cleanCode(m.room);
+    if (code) {
+      const room = rooms.get(code);
+      if (room) joinRoom(ws, room);
+      else sendRooms(ws, `Room ${code} is not around any more. Start a new one or pick one from the list.`);
+    } else sendRooms(ws);
     return;
   }
-  if (!e) return;
+  if (!ws.who) return;
+  if (!ws.ent) { // on the room picker screen
+    if (m.t === 'list') sendRooms(ws);
+    else if (m.t === 'create') {
+      if (rooms.size >= MAX_ROOMS) { sendRooms(ws, 'Wow, every room is taken right now! Join an open one or try again soon.'); return; }
+      const room = newRoom(newCode(), m.open !== false);
+      rooms.set(room.code, room);
+      joinRoom(ws, room);
+    } else if (m.t === 'join') {
+      const code = cleanCode(m.code), room = rooms.get(code);
+      if (room) joinRoom(ws, room);
+      else sendRooms(ws, code ? `No room with the code ${code}. Check the letters and try again.` : 'Type the 4 letters of the room code first.');
+    }
+    return;
+  }
+  if (m.t === 'leave') { leaveRoom(ws); sendRooms(ws); return; }
+  const e = ws.ent;
+  G = ws.room;
   const now = Date.now();
   switch (m.t) {
     case 'st': {
@@ -488,13 +572,17 @@ function onMessage(ws, m) {
     }
     case 'del': {
       if (e.id !== G.hostId || G.phase !== 'lobby') return;
-      const i = G.saved.findIndex(s => s.id === m.id);
+      const i = SAVED.findIndex(s => s.id === m.id);
       if (i < 0) return;
-      try { fs.unlinkSync(path.join(MAPS, G.saved[i].id + '.json')); } catch { /* already gone */ }
-      G.saved.splice(i, 1);
-      if (G.settings.map === m.id) G.settings.map = 'random';
-      cast({ t: 'saved', saved: G.saved });
-      cast({ t: 'settings', settings: G.settings });
+      try { fs.unlinkSync(path.join(MAPS, SAVED[i].id + '.json')); } catch { /* already gone */ }
+      SAVED.splice(i, 1);
+      castAll({ t: 'saved', saved: SAVED });
+      for (const r of rooms.values()) { // any room that had this map picked goes back to random
+        if (r.settings.map !== m.id) continue;
+        r.settings.map = 'random';
+        G = r; cast({ t: 'settings', settings: r.settings });
+      }
+      G = ws.room;
       break;
     }
   }
@@ -502,27 +590,18 @@ function onMessage(ws, m) {
 
 const wss = new WebSocketServer({ server, perMessageDeflate: { threshold: 2048 }, maxPayload: 64 * 1024 });
 wss.on('connection', ws => {
+  if (wss.clients.size > MAX_SOCKETS) { ws.close(); return; }
   ws.on('message', data => {
     let m;
     try { m = JSON.parse(data.toString()); } catch { return; }
     if (!m || typeof m !== 'object') return;
     try { onMessage(ws, m); } catch (err) { console.error('message error', err); }
   });
-  ws.on('close', () => {
-    const e = ws.ent;
-    if (!e) return;
-    G.ents.delete(e.id); G.votes.delete(e.id);
-    const hs = humans();
-    console.log(`${e.name} left (${hs.length} player(s))`);
-    if (!hs.length) {
-      G.ents.clear(); G.phase = 'lobby'; G.hostId = 0; G.round = 0; G.projs = [];
-      return;
-    }
-    if (G.hostId === e.id) G.hostId = hs[0].id;
-    cast(roster());
-  });
+  ws.on('close', () => { try { leaveRoom(ws); } catch (err) { console.error('leave error', err); } });
   ws.on('error', () => { });
 });
+// A little ping keeps quiet connections (someone waiting in a lobby) from being dropped.
+setInterval(() => { for (const c of wss.clients) if (c.readyState === 1) c.ping(); }, 25000);
 
 server.listen(PORT, () => {
   console.log('\n  GRAPPLE GOOBERS server is running!\n');

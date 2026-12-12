@@ -82,8 +82,31 @@ export function initTitle(look, name, onGo) {
   return { stop() { active = false; }, msg(t) { $('titleMsg').textContent = t; } };
 }
 
+// ---------------- room picker ----------------
+export function initRooms(h) {
+  const join = () => h.onJoin($('codeIn').value);
+  $('mkOpen').onclick = () => h.onCreate(true);
+  $('mkPriv').onclick = () => h.onCreate(false);
+  $('codeGo').onclick = join;
+  $('codeIn').addEventListener('keydown', e => { if (e.code === 'Enter') join(); });
+  $('codeIn').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, ''); });
+  $('rlist').addEventListener('click', e => { const b = e.target.closest('button[data-code]'); if (b) h.onJoin(b.dataset.code); });
+}
+
+export function renderRooms(list, err) {
+  $('roomsMsg').textContent = err || 'Start a room, or hop into one!';
+  const html = list.length
+    ? list.map(r => `<li><span>${r.playing ? '⚔️' : '🛋️'} ${esc(r.host || 'Somebody')}'s room</span><em>${r.n}/${r.max} · ${r.playing ? 'playing' : 'in lobby'}</em>` +
+      `<button class="mini" data-code="${esc(r.code)}" ${r.n >= r.max ? 'disabled' : ''}>${r.n >= r.max ? 'Full' : 'Join'}</button></li>`).join('')
+    : `<li class="none">No open rooms right now. Start one and your friends will see it here!</li>`;
+  const el = $('rlist'); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; }
+}
+
 // ---------------- lobby ----------------
 export function initLobby(h) {
+  $('sOpen').onchange = e => h.onSet({ open: e.target.value === '1' });
+  $('leaveBtn').onclick = () => h.onLeave();
+  $('leaveBtn2').onclick = () => h.onLeave();
   const fill = (id, a, b) => { const s = $(id); for (let i = a; i <= b; i++) { const o = document.createElement('option'); o.value = i; o.textContent = i; s.appendChild(o); } };
   fill('sBots', 0, 8); fill('sRounds', 1, 10);
   const bind = (id, key, numeric) => { $(id).onchange = e => h.onSet({ [key]: numeric ? Number(e.target.value) : e.target.value }); };
@@ -96,13 +119,16 @@ export function renderLobby(S) {
   const isHost = S.id === S.host, st = S.settings;
   $('plist').innerHTML = [...S.roster.values()].map(p =>
     `<li class="${p.id === S.id ? 'me' : ''}">${p.bot ? '🤖' : (p.id === S.host ? '👑' : '🙂')} ${esc(p.name)}<em>${esc(HEADS[p.look.h % HEADS.length].name)} / ${esc(LEGS[p.look.l % LEGS.length].name)}</em></li>`).join('');
-  const urls = S.urls || [];
+  const urls = S.urls || [], q = `/?room=${S.code}`;
   const local = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1)/.test(location.hostname);
+  $('roomTag').innerHTML = `Room code <b>${esc(S.code)}</b> ${st.open ? '🌍 Open room' : '🔒 Private room'}`;
+  $('pauseCode').textContent = `Room code: ${S.code}`;
   $('invite').innerHTML = !local
-    ? `📣 <b>Invite friends from anywhere</b> - send them this link:<code>${esc(location.origin)}</code>`
+    ? `📣 <b>Invite friends from anywhere</b> - tell them the room code, or send this link:<code>${esc(location.origin + q)}</code>`
     : urls.length
-    ? `📣 <b>Invite someone on the same Wi-Fi</b> - have them open this in their browser:${urls.map(u => `<code>${esc(u)}</code>`).join('')}`
-    : `📣 Share this page's address with your friends to let them join.`;
+    ? `📣 <b>Invite someone on the same Wi-Fi</b> - have them open this in their browser:${urls.map(u => `<code>${esc(u + q)}</code>`).join('')}`
+    : `📣 Tell your friends the room code to let them join.`;
+  $('sOpen').value = st.open ? '1' : '0'; $('sOpen').disabled = !isHost;
   const sm = $('sMap');
   sm.innerHTML = `<option value="random">🎲 Brand-new random map every round</option>` +
     (S.saved.length ? `<option value="shuffle">🔀 Shuffle our saved maps</option>` : '') +

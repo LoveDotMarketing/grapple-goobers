@@ -13,7 +13,19 @@ randomly built map; vote at the end of the round to keep the good ones forever.
    lobby under "Invite someone on the same Wi-Fi" (it looks like `http://192.168.x.x:3000`).
    The first time, Windows may ask whether to allow Node.js through the firewall - choose
    **Allow** for private networks.
-3. Spin up a character, press **GO**, and the host presses **START**.
+3. Spin up a character and press **GO**, then pick a room (see below). The room's host presses **START**.
+
+## Rooms
+
+After GO you land on the room picker:
+
+- **New open room** - shows in the "Open rooms" list, anyone can hop in.
+- **New private room** - hidden from the list. Friends join by typing its 4-letter **room code**,
+  or by opening the invite link shown in the room (it ends in `?room=ABCD`).
+- The host can flip a room between open and private in Game setup, and anyone can **Leave room**
+  (from the lobby, or from the Esc menu during a match) to go back to the picker.
+- Each room is its own game with its own settings, bots and scores. A room closes when the last
+  player leaves. Up to 16 players per room. Saved maps are shared by all rooms.
 
 Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need a browser
 (Chrome or Edge work best).
@@ -53,8 +65,8 @@ At the end of each round everyone votes 💾 or 🗑️. If more people say save
 ## Playing with friends over the internet
 
 The game is hosted at **https://fps.love.marketing** - everyone just opens that address, nobody
-installs anything. Everyone who opens it lands in the same lobby (up to 16 players); the first
-person in is the host.
+installs anything. Start a private room and share its code (or invite link) to play with just
+your friends, or start an open room that anyone can join.
 
 - Hosting: Railway project `grapple-goobers`, service `game`, built from the GitHub repo
   `LoveDotMarketing/grapple-goobers` (branch `main`). Saved maps live on a Railway volume
