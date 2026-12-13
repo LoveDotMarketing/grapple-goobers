@@ -32,6 +32,71 @@ export function outline(m, thick = 0.022) {
   m.add(o);
 }
 
+// ---- baking: fuse lots of little shapes into one ----
+// A Goober is built from dozens of small shapes. Drawing each one separately (plus its outline and its shadow)
+// is what makes a crowd slow, so after building we fuse every shape that moves together into ONE coloured shape
+// and ONE outline shape. Parts that move on their own (userData.anim = true) are fused separately.
+const BODY = new THREE.MeshLambertMaterial({ vertexColors: true });
+const bakeCache = new Map();
+const _v = new THREE.Vector3(), _n3 = new THREE.Matrix3();
+function fuse(items, colored) {
+  let nv = 0, ni = 0;
+  for (const [g] of items) { const c = g.attributes.position.count; nv += c; ni += g.index ? g.index.count : c; }
+  const pos = new Float32Array(nv * 3), nor = colored ? new Float32Array(nv * 3) : null, col = colored ? new Float32Array(nv * 3) : null;
+  const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+  let vo = 0, io = 0;
+  for (const [g, m, c] of items) {
+    const P = g.attributes.position, N = g.attributes.normal, n = P.count;
+    _n3.getNormalMatrix(m);
+    for (let i = 0; i < n; i++) {
+      _v.fromBufferAttribute(P, i).applyMatrix4(m); pos.set([_v.x, _v.y, _v.z], (vo + i) * 3);
+      if (colored) {
+        _v.fromBufferAttribute(N, i).applyMatrix3(_n3).normalize(); nor.set([_v.x, _v.y, _v.z], (vo + i) * 3);
+        col.set([c.r, c.g, c.b], (vo + i) * 3);
+      }
+    }
+    if (g.index) for (let i = 0; i < g.index.count; i++) idx[io++] = g.index.array[i] + vo;
+    else for (let i = 0; i < n; i++) idx[io++] = vo + i;
+    vo += n;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  if (colored) { out.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); out.setAttribute('color', new THREE.BufferAttribute(col, 3)); }
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+function gather(node, mat4, body, outl, subs, gone) {
+  for (const ch of node.children) {
+    if (ch.userData.anim) { subs.push(ch); continue; }
+    ch.updateMatrix();
+    const m = new THREE.Matrix4().multiplyMatrices(mat4, ch.matrix);
+    if (ch.isMesh) {
+      if (ch.material === OUTLINE) { outl.push([ch.geometry, m]); gone.push(ch); }
+      else if (ch.material.isMeshLambertMaterial && ch.material !== BODY) { body.push([ch.geometry, m, ch.material.color]); gone.push(ch); }
+      else { subs.push(ch); continue; } // glowing eyes and other specials stay as they are
+    }
+    gather(ch, m, body, outl, subs, gone);
+  }
+}
+// key (optional): the same key always means the same shapes, so the fused result can be shared and reused.
+export function bake(root, key) {
+  const body = [], outl = [], subs = [], gone = [];
+  gather(root, new THREE.Matrix4(), body, outl, subs, gone);
+  for (const m of gone) m.removeFromParent();
+  if (body.length) {
+    let c = key ? bakeCache.get(key) : null;
+    if (!c) { c = { b: fuse(body, true), o: outl.length ? fuse(outl, false) : null }; if (key) bakeCache.set(key, c); }
+    const bm = new THREE.Mesh(c.b, BODY); bm.castShadow = true; bm.userData.baked = 1; root.add(bm);
+    if (c.o) { const om = new THREE.Mesh(c.o, OUTLINE); om.userData.baked = 2; root.add(om); }
+  }
+  subs.forEach((s, i) => { if (!s.isMesh) bake(s, s.userData.key || (key ? key + '/' + i : null)); });
+  return root;
+}
+// Far-away things skip the outline and the shadow (they are too small to see there anyway).
+export function setDetail(root, near) {
+  root.traverse(o => { if (o.userData.baked === 1) o.castShadow = near; else if (o.userData.baked === 2) o.visible = near; });
+}
+
 // add a mesh: o = { r: [rx,ry,rz], s: [sx,sy,sz] }
 function add(parent, g, color, x = 0, y = 0, z = 0, o) {
   const m = new THREE.Mesh(g, mat(color));
@@ -121,6 +186,11 @@ export function buildCharacter(look) {
   g.add(armR, armL);
 
   ud.torso = torso; ud.head = head; ud.armR = armR; ud.armL = armL; ud.gunMount = gunMount;
+  // fuse it: body + still leg parts are one shape; head, arms and swinging legs are one shape each
+  const li = look.l % LEGS.length, ti = look.t % TORSOS.length, hi = look.h % HEADS.length;
+  for (const [o, k] of [[L, 'LL' + li], [R, 'LR' + li], [ud.wheel, 'LW' + li], [ud.hover, 'LH' + li], [head, 'H' + hi], [armR, 'AR' + torsoDef.arm], [armL, 'AL' + torsoDef.arm], [gunMount, null]])
+    if (o) { o.userData.anim = true; o.userData.key = k; }
+  bake(g, 'T' + ti + 'L' + li);
   return g;
 }
 
@@ -137,7 +207,8 @@ export function animateCharacter(ud, sp, ph, t, pitch) {
 }
 
 // toy guns, pointing -Z, origin at the grip
-export function buildGun(w) {
+export function buildGun(w) { return bake(gunParts(w), 'gun' + w); }
+function gunParts(w) {
   const g = new THREE.Group();
   if (w === 0) {
     add(g, box(0.07, 0.09, 0.3), 0x29c7ff, 0, 0.04, -0.12); add(g, box(0.06, 0.15, 0.08), 0x1b6fa8, 0, -0.06, 0.0); add(g, box(0.075, 0.095, 0.05), 0xff7b00, 0, 0.04, -0.29);

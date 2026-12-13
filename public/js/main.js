@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE, DUCK_H, DUCK_EYE } from '/shared/physics.js';
 import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE } from '/shared/constants.js';
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
-import { buildCharacter, animateCharacter, buildGun, OUTLINE } from './character.js';
+import { buildCharacter, animateCharacter, buildGun, OUTLINE, setDetail } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
 import { FX, CONFETTI } from './fx.js';
 import { sfx, initAudio, setVolume } from './audio.js';
@@ -179,6 +179,7 @@ function setRemoteGun(r, w) {
   r.cur = w;
   r.ud.gunMount.clear();
   if (w >= 0 && w < GUN_COUNT) { const g = buildGun(w); g.scale.setScalar(1.15); r.ud.gunMount.add(g); }
+  r.far = undefined; // re-apply near/far detail to the new gun
 }
 
 // ---------------- ragdolls ----------------
@@ -744,6 +745,7 @@ function netSend(now) {
 }
 
 // ---------------- everyone else ----------------
+const FAR_DETAIL = 32; // metres: beyond this, other Goobers lose their outline and shadow
 function updateRemotes(dt, t) {
   for (const r of S.players.values()) {
     if (S.phase !== 'playing') { r.g.visible = false; r.rope.visible = false; continue; }
@@ -766,6 +768,9 @@ function updateRemotes(dt, t) {
     r.phase += sp * dt * 2.4;
     r.g.position.set(r.x, r.y, r.z); r.g.rotation.y = r.yaw;
     animateCharacter(r.ud, sp, r.phase, t, r.pitch);
+    // far-away Goobers are drawn without outline and shadow: a big saving when there is a crowd
+    const far = (r.x - camera.position.x) ** 2 + (r.z - camera.position.z) ** 2 > FAR_DETAIL * FAR_DETAIL;
+    if (far !== r.far) { r.far = far; setDetail(r.g, !far); }
     r.g.visible = !(r.flags & 32) || (Math.floor(t * 10) % 2 === 0);
     if (r.grap) {
       const sy = Math.sin(r.yaw), cy = Math.cos(r.yaw);

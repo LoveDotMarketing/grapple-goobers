@@ -1,7 +1,7 @@
 // Monster models: giant silly beasts built from simple shapes, like the Goobers.
 // They face -Z with their feet at y = 0 and are modelled at full giant size (minis are scaled down).
 import * as THREE from 'three';
-import { mat, outline } from './character.js';
+import { mat, outline, bake } from './character.js';
 import { MONSTERS, MINI_SCALE } from '/shared/constants.js';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1), SPH = new THREE.SphereGeometry(1, 18, 14), CYL = new THREE.CylinderGeometry(1, 1, 1, 16), CONE = new THREE.ConeGeometry(1, 1, 14);
@@ -32,7 +32,7 @@ function limb(parent, a, b, thick, color) {
 }
 // a body part that swings while walking: pivot group at p
 function swinger(g, p, ud, axis, amp, phase) {
-  const s = new THREE.Group(); s.position.set(p[0], p[1], p[2]); g.add(s);
+  const s = new THREE.Group(); s.position.set(p[0], p[1], p[2]); g.add(s); s.userData.anim = true;
   ud.swing.push({ o: s, axis, amp, phase });
   return s;
 }
@@ -119,6 +119,8 @@ export function buildMonster(kind, mini) {
   const ud = g.userData = { body, swing: [], eyes: [], eye: M.eye, scale: mini ? MINI_SCALE : 1, M };
   g.add(body);
   BUILD[M.key](body, ud, M.eye);
+  body.userData.anim = true;
+  bake(g, 'mon' + M.key); // fuse the body and each swinging limb into one shape each
   g.scale.setScalar(ud.scale);
   return g;
 }
