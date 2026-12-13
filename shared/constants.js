@@ -9,7 +9,7 @@ export const WEAPONS = [
   { id: 1, key: 'shotgun', name: 'Shotgun', silly: 'Ka-Blammo', icon: '💥', kind: 'hit', dmg: 11, pellets: 10, spread: 0.062, cd: 0.75, range: 55, color: 0xff8a1f },
   { id: 2, key: 'rocket', name: 'Rocket Launcher', silly: 'Big Whoosh', icon: '🚀', kind: 'proj', speed: 60, radius: 6.5, dmg: 130, cd: 0.95, fuse: 5, grav: 0, color: 0x5be04a },
   { id: 3, key: 'grenade', name: 'Grenade Launcher', silly: 'Bloop Tube', icon: '💣', kind: 'proj', speed: 30, radius: 7, dmg: 130, cd: 0.7, fuse: 1.7, grav: 20, color: 0xc65bff },
-  { id: 4, key: 'burst', name: 'Burst Rifle', silly: 'Rat-a-Tat', icon: '🎯', kind: 'hit', dmg: 15, pellets: 1, burst: 3, gap: 0.075, spread: 0.005, cd: 0.62, range: 150, color: 0xff3b6b },
+  { id: 4, key: 'burst', name: 'Burst Rifle', silly: 'Rat-a-Tat', icon: '🎯', kind: 'hit', dmg: 19.5, pellets: 1, burst: 3, gap: 0.075, spread: 0.005, cd: 0.62, range: 150, color: 0xff3b6b },
 ];
 export const GUN_COUNT = WEAPONS.length;
 export const ALL_GUNS = (1 << GUN_COUNT) - 1; // inventory with every gun in it
