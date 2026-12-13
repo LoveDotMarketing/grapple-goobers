@@ -264,7 +264,7 @@ export function updateBot(b, G, dt, now, live, api) {
   let dyaw = b.yaw, dpitch = 0;
   if (tgt) {
     if (now > ai.errAt) { ai.errAt = now + 350; const m = sk.jit * Math.max(4, dist); ai.err = [gauss() * m, gauss() * m * 0.6, gauss() * m]; }
-    const ax = tgt.x + ai.err[0] - b.x, ay = tgt.y + (tgt.aimY || 1.0) + ai.err[1] - (b.y + EYE), az = tgt.z + ai.err[2] - b.z, ah = Math.hypot(ax, az);
+    const ax = tgt.x + ai.err[0] - b.x, ay = tgt.y + (tgt.aimY || (tgt.duck ? 0.6 : 1.0)) + ai.err[1] - (b.y + EYE), az = tgt.z + ai.err[2] - b.z, ah = Math.hypot(ax, az);
     dyaw = Math.atan2(-ax, -az); dpitch = Math.atan2(ay, ah);
     if (b.cur === 3) dpitch += 0.5 * Math.asin(Math.min(0.95, WEAPONS[3].grav * ah / (WEAPONS[3].speed * WEAPONS[3].speed))); // lob grenades
     else if (b.cur === 2) dpitch -= Math.min(0.2, 0.9 / Math.max(3, ah));      // rockets at the feet

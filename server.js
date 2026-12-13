@@ -7,7 +7,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { generateMap } from './shared/mapgen.js';
-import { World, stepProjectile, rayBox, PR, PH, EYE } from './shared/physics.js';
+import { World, stepProjectile, rayBox, PR, PH, EYE, DUCK_H } from './shared/physics.js';
 import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
 import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
@@ -138,7 +138,7 @@ function lanUrls() {
 
 // ---------------- spawning ----------------
 function resetForSpawn(e) {
-  e.hp = MAX_HP; e.alive = true; e.grapple = null; e.grappleT = 0; e.vx = e.vy = e.vz = 0; e.onGround = false; e.boosts = [0, 0, 0];
+  e.hp = MAX_HP; e.alive = true; e.duck = 0; e.grapple = null; e.grappleT = 0; e.vx = e.vy = e.vz = 0; e.onGround = false; e.boosts = [0, 0, 0];
   if (G.mode === 'boss') { e.inv = ALL_GUNS; e.cur = 2; } // everybody gets every gun to fight the giant
   else if (G.roundGun >= 0) { e.inv = G.fx === 'bonus' ? ALL_GUNS : 1 << G.roundGun; e.cur = G.roundGun; }
   else { const g = 1 + rand(GUN_COUNT - 1); e.inv = 1 | (1 << g); e.cur = g; } // the Pew Pew plus one random bigger gun
@@ -373,7 +373,7 @@ function stepProjs(dt) {
       let bt = len + 1e-6, found = false;
       for (const e of G.ents.values()) {
         if (!e.alive || e.id === p.by) continue;
-        const t = rayBox(px, py, pz, dx / len, dy / len, dz / len, e.x - PR - 0.15, e.y - 0.1, e.z - PR - 0.15, e.x + PR + 0.15, e.y + PH + 0.1, e.z + PR + 0.15);
+        const t = rayBox(px, py, pz, dx / len, dy / len, dz / len, e.x - PR - 0.15, e.y - 0.1, e.z - PR - 0.15, e.x + PR + 0.15, e.y + (e.duck ? DUCK_H : PH) + 0.1, e.z + PR + 0.15);
         if (t >= 0 && t < bt) { bt = t; found = true; }
       }
       for (const m of G.mobs) {
@@ -410,7 +410,7 @@ function botFire(b, sk, now) {
     let tb = wall ? wall.t : W.range, he = null;
     for (const e of G.ents.values()) {
       if (e === b || !e.alive) continue;
-      const t = rayBox(ox, oy, oz, d[0], d[1], d[2], e.x - PR, e.y, e.z - PR, e.x + PR, e.y + PH, e.z + PR);
+      const t = rayBox(ox, oy, oz, d[0], d[1], d[2], e.x - PR, e.y, e.z - PR, e.x + PR, e.y + (e.duck ? DUCK_H : PH), e.z + PR);
       if (t >= 0 && t < tb) { tb = t; he = e; }
     }
     for (const m of G.mobs) {
@@ -494,7 +494,7 @@ function tickRoom(now, dt) {
       G.snapAcc = 0;
       const p = [];
       for (const e of G.ents.values()) {
-        let fl = (e.alive ? 1 : 0) | (e.grapple ? 2 : 0) | (now < e.safeUntil ? 32 : 0);
+        let fl = (e.alive ? 1 : 0) | (e.grapple ? 2 : 0) | (now < e.safeUntil ? 32 : 0) | (e.duck & 2 ? 64 : 0) | (e.duck & 4 ? 128 : 0);
         for (let k = 0; k < 3; k++) if (now < e.boosts[k]) fl |= 4 << k;
         const g = e.grapple;
         p.push([e.id, r2(e.x), r2(e.y), r2(e.z), r2(e.yaw), r2(e.pitch), e.hp, e.cur, fl, g ? r2(g.x) : 0, g ? r2(g.y) : 0, g ? r2(g.z) : 0]);
@@ -603,7 +603,8 @@ function onMessage(ws, m) {
       if (!e.alive || G.phase !== 'playing' || !Array.isArray(d) || d.length < 10 || !d.every(num)) return;
       e.x = d[0]; e.y = d[1]; e.z = d[2]; e.yaw = d[3]; e.pitch = d[4];
       if (d[5] >= 0 && d[5] < GUN_COUNT && (e.inv & (1 << d[5]))) e.cur = d[5];
-      e.grapple = d[6] ? { x: d[7], y: d[8], z: d[9] } : null;
+      e.grapple = d[6] & 1 ? { x: d[7], y: d[8], z: d[9] } : null;
+      e.duck = d[6] & 6; // 2 = crouching, 4 = sliding
       break;
     }
     case 'shot': {

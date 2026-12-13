@@ -35,7 +35,8 @@ Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need
 | Key | What it does |
 | --- | --- |
 | W A S D | Move |
-| Space | Jump (also hops you off the grapple) |
+| Space | Jump (also hops you off the grapple). In the air next to a wall, building, prop or the map edge: wall jump (short cooldown, and not off the same wall face twice in a row until you land or grapple) |
+| C / Q (hold) | Crouch: you get shorter and slower. If you are moving fast (off a grapple swing, a hill or Zoomies) you slide and keep your speed; jump out of a slide to carry it |
 | Mouse | Aim |
 | Left click | Shoot (infinite ammo) |
 | Right click / E | Grapple zip - hold to fly to the spot, keep holding to hang there |

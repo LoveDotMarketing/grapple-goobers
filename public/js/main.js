@@ -1,6 +1,6 @@
 // Grapple Goobers - browser game client.
 import * as THREE from 'three';
-import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE } from '/shared/physics.js';
+import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE, DUCK_H, DUCK_EYE } from '/shared/physics.js';
 import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE } from '/shared/constants.js';
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE } from './character.js';
@@ -77,7 +77,7 @@ const S = {
 };
 const me = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false, grapple: null, grappleT: 0, yaw: 0, pitch: 0,
-  hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0], nextFire: 0, burstLeft: 0, burstAt: 0, grappleReady: 0, gHeld: false, jumpHeld: false, safe: false,
+  hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0], nextFire: 0, burstLeft: 0, burstAt: 0, grappleReady: 0, gHeld: false, jumpHeld: false, safe: false, duck: false, sliding: false, wallT: 0, duckK: 0,
 };
 const K = {}, mouse = { l: false, r: false };
 window.__gg = { S, me, K, mouse }; // handy for debugging in the browser console
@@ -299,7 +299,7 @@ function placeMe(y) {
   me.alive = true; me.hp = MAX_HP; me.inv = y.inv; me.cur = y.cur; me.boosts = [0, 0, 0]; me.grapple = null; me.onGround = false;
   S.deathAt = null; S.stepOff = 0;
   myRope.visible = false;
-  me.burstLeft = 0;
+  me.burstLeft = 0; me.duck = me.sliding = false; me.wallT = 0; me.wallK = 0; me.duckK = 0; me.h = undefined;
   setViewGun(me.cur);
   UI.hudWeapons(me.inv, me.cur); UI.hudHealth(me.hp); UI.show('dead', false);
 }
@@ -637,6 +637,7 @@ function aimDir() {
   aim.x = -Math.sin(me.yaw) * cp; aim.y = Math.sin(me.pitch); aim.z = -Math.cos(me.yaw) * cp;
   return aim;
 }
+const eyeY = () => me.y + EYE - me.duckK * DUCK_EYE; // your eyes drop when you crouch or slide
 const muzzle = new THREE.Vector3();
 function muzzlePos() { return camera.localToWorld(muzzle.set(0.24, -0.2, -0.85)); }
 
@@ -652,16 +653,16 @@ function updateMe(dt, now) {
   const wantG = S.locked && (mouse.r || K.KeyE || K.ShiftLeft);
   if (wantG && !me.grapple && !me.gHeld && now >= me.grappleReady) {
     me.gHeld = true;
-    const d = aimDir(), h = S.world.raycast(me.x, me.y + EYE, me.z, d.x, d.y, d.z, GRAPPLE_RANGE);
+    const d = aimDir(), h = S.world.raycast(me.x, eyeY(), me.z, d.x, d.y, d.z, GRAPPLE_RANGE);
     if (h && h.t > 2.5) { me.grapple = { x: h.x, y: h.y, z: h.z }; me.grappleT = 0; sfx.grapple(); }
     else sfx.nope();
   }
   if (!wantG) { me.gHeld = false; if (me.grapple) { me.grapple = null; me.grappleReady = now + 350; } }
   if (me.grapple && K.Space && !me.jumpHeld) { me.grapple = null; me.grappleReady = now + 350; me.vy += 6; }
 
-  const had = !!me.grapple, wasGround = me.onGround, py = me.y, pvy = me.vy;
+  const had = !!me.grapple, wasGround = me.onGround, py = me.y, pvy = me.vy, wasSlide = me.sliding, wallT0 = me.wallT;
   stepPlayer(S.world, me, {
-    wx, wz, jump: !!K.Space,
+    wx, wz, jump: !!K.Space, jumpPress: !!K.Space && !me.jumpHeld, crouch: S.locked && !!(K.KeyC || K.KeyQ),
     speed: now < me.boosts[0] ? BOOST_MUL[0] : 1,
     jumpMul: now < me.boosts[1] ? BOOST_MUL[1] : 1,
     grav: now < me.boosts[2] ? BOOST_MUL[2] : 1,
@@ -669,6 +670,14 @@ function updateMe(dt, now) {
   }, dt);
   if (had && !me.grapple) me.grappleReady = now + 350;
   if (wasGround && K.Space && me.vy > 4 && !had) sfx.jump();
+  me.duckK += ((me.duck ? 1 : 0) - me.duckK) * Math.min(1, dt * 14);
+  if (me.wallT > wallT0) { // just kicked off a wall
+    sfx.wallJump(); S.dip = 0.35;
+    fx.burst(me.x - me.wallN[0] * 0.4, me.y + 0.5, me.z - me.wallN[1] * 0.4, 10, [0xffffff, 0xdddddd, 0xffe066], 4, 0.5, 0.1);
+  }
+  if (me.sliding && !wasSlide) sfx.slide();
+  if (me.sliding && me.onGround && Math.random() < dt * 40) // dust kicked up behind a slide
+    fx.spark(me.x + (Math.random() - 0.5) * 0.5, me.y + 0.1, me.z + (Math.random() - 0.5) * 0.5, -me.vx * 0.1, 1.5 + Math.random(), -me.vz * 0.1, 0.4, 0.14, 1, Math.random() < 0.5 ? 0xffffff : 0xffe066);
   if (!wasGround && me.onGround && pvy < -7) { S.dip = Math.min(1, -pvy / 20); sfx.land(S.dip); } // thump down
   // smooth out the camera when walking up steps
   const rise = me.y - py;
@@ -689,7 +698,7 @@ function tryFire(now) {
     if (W.burst) { me.burstLeft = W.burst - 1; me.burstAt = now + W.gap * 1000; }
   }
   S.kick = 1;
-  const d = aimDir(), ox = me.x, oy = me.y + EYE, oz = me.z;
+  const d = aimDir(), ox = me.x, oy = eyeY(), oz = me.z;
   sfx[W.key]();
   if (W.kind === 'proj') {
     send({ t: 'fire', w: me.cur, o: [r2(ox + d.x * 0.6), r2(oy + d.y * 0.6 - 0.12), r2(oz + d.z * 0.6)], d: [d.x, d.y, d.z] });
@@ -708,7 +717,7 @@ function tryFire(now) {
     let tb = wall ? wall.t : W.range, target = null;
     if (S.mode !== 'boss') for (const r of S.players.values()) { // in a monster round shots pass through team-mates
       if (!r.alive) continue;
-      const t = rayBox(ox, oy, oz, dx, dy, dz, r.x - 0.45, r.y, r.z - 0.45, r.x + 0.45, r.y + 1.85, r.z + 0.45);
+      const t = rayBox(ox, oy, oz, dx, dy, dz, r.x - 0.45, r.y, r.z - 0.45, r.x + 0.45, r.y + (r.flags & 64 ? DUCK_H + 0.05 : 1.85), r.z + 0.45);
       if (t >= 0 && t < tb) { tb = t; target = r; }
     }
     for (const o of S.mobs.values()) {
@@ -719,7 +728,7 @@ function tryFire(now) {
     ends.push([r2(ex), r2(ey), r2(ez)]);
     fx.tracer(mz.x, mz.y, mz.z, ex, ey, ez, W.color);
     if (target) {
-      const head = !target.isMob && ey > target.y + 1.37;
+      const head = !target.isMob && ey > target.y + (target.flags & 64 ? 0.72 : 1.37);
       hits.set(target.id, (hits.get(target.id) || 0) + W.dmg * (head ? 1.5 : 1));
       fx.burst(ex, ey, ez, 4, CONFETTI, 3, 0.4, 0.08);
     } else if (wall) fx.burst(ex, ey, ez, 3, [0xffffff, 0xdddddd], 2.5, 0.3, 0.07);
@@ -731,7 +740,7 @@ function netSend(now) {
   if (!me.alive || now - S.lastSend < 50) return;
   S.lastSend = now;
   const g = me.grapple;
-  send({ t: 'st', d: [r2(me.x), r2(me.y), r2(me.z), r2(me.yaw), r2(me.pitch), me.cur, g ? 1 : 0, g ? r2(g.x) : 0, g ? r2(g.y) : 0, g ? r2(g.z) : 0] });
+  send({ t: 'st', d: [r2(me.x), r2(me.y), r2(me.z), r2(me.yaw), r2(me.pitch), me.cur, (g ? 1 : 0) | (me.duck ? 2 : 0) | (me.sliding ? 4 : 0), g ? r2(g.x) : 0, g ? r2(g.y) : 0, g ? r2(g.z) : 0] });
 }
 
 // ---------------- everyone else ----------------
@@ -749,7 +758,8 @@ function updateRemotes(dt, t) {
     const want = Math.abs(vy) > 2 ? Math.min(0.22, Math.abs(vy) * 0.012) : 0;
     r.sqV += ((want - r.sq) * 160 - r.sqV * 13) * dt;
     r.sq = clamp(r.sq + r.sqV * dt, -0.45, 0.35);
-    const sy = 1 + r.sq, sxz = 1 / Math.sqrt(sy);
+    r.dk = (r.dk || 0) + ((r.flags & 64 ? 1 : 0) - (r.dk || 0)) * Math.min(1, dt * 14); // 0 = standing, 1 = crouched
+    const sy = (1 + r.sq) * (1 - r.dk * 0.38), sxz = 1 / Math.sqrt(1 + r.sq);
     r.g.scale.set(sxz, sy, sxz);
     r.yaw += angDiff(r.yaw, r.tyaw) * k; r.pitch += (r.tpitch - r.pitch) * k;
     const sp = Math.hypot(r.x - ox, r.z - oz) / Math.max(dt, 1e-4);
@@ -788,8 +798,9 @@ function updateCamera(dt, now, t) {
     S.shake = Math.max(0, S.shake - dt * 2.5);
     S.dip *= Math.exp(-dt * 8);
     const sh = S.shake * 0.12;
-    camera.position.set(me.x + (Math.random() - 0.5) * sh, me.y + EYE + S.stepOff - S.dip * 0.24 + (Math.random() - 0.5) * sh, me.z + (Math.random() - 0.5) * sh);
-    camera.rotation.set(me.pitch, me.yaw, 0);
+    camera.position.set(me.x + (Math.random() - 0.5) * sh, eyeY() + S.stepOff - S.dip * 0.24 + (Math.random() - 0.5) * sh, me.z + (Math.random() - 0.5) * sh);
+    S.roll = (S.roll || 0) + ((me.sliding && me.onGround ? 0.07 : 0) - (S.roll || 0)) * Math.min(1, dt * 10); // tip the view during a slide
+    camera.rotation.set(me.pitch, me.yaw, S.roll);
     const sp = Math.hypot(me.vx, me.vz);
     const tf = 80 + (now < me.boosts[0] ? 6 : 0) + (me.grapple ? 6 : 0) + clamp((sp - 10) * 0.5, 0, 8);
     S.fov += (tf - S.fov) * Math.min(1, dt * 6);
@@ -843,7 +854,7 @@ function updateHud(now) {
     if (!me.alive && S.deathAt) $('dead').innerHTML = `💫 BONKED by ${esc(S.killer || '???')}!<br><small>Back in ${Math.max(0, Math.ceil((S.respawnAt - now) / 1000))}…</small>`;
     $('cross').style.display = me.alive ? '' : 'none';
     if (me.alive && (S.frameNo % 4) === 0) {
-      const d = aimDir(), h = S.world.raycast(me.x, me.y + EYE, me.z, d.x, d.y, d.z, GRAPPLE_RANGE);
+      const d = aimDir(), h = S.world.raycast(me.x, eyeY(), me.z, d.x, d.y, d.z, GRAPPLE_RANGE);
       $('cross').classList.toggle('grab', !!(h && h.t > 2.5));
     }
     const want = !!K.Tab;

@@ -3,6 +3,10 @@
 
 export const PR = 0.4, PH = 1.8, EYE = 1.62, STEP = 0.55;
 export const RUN = 8.5, JUMP = 9, GRAV = 26, AIR = 22, ZIP = 30, GRAPPLE_RANGE = 70;
+// crouch + slide: DUCK_H = height while ducked, a slide starts above SLIDE_MIN m/s and ends below SLIDE_END
+export const DUCK_H = 1.1, DUCK_EYE = 0.62, DUCK_SPEED = 0.5, SLIDE_MIN = 10.5, SLIDE_END = 5, SLIDE_FRIC = 6, SLIDE_STEER = 7;
+// wall jump: push away from the wall, speed upwards, seconds before the next one, how close the wall must be
+export const WALL_PUSH = 8, WALL_UP = 9.5, WALL_CD = 0.45, WALL_REACH = 0.32;
 const EPS = 0.001;
 
 export class World {
@@ -49,9 +53,9 @@ export class World {
     return h;
   }
 
-  // index of a solid box overlapping a player standing with feet at (x,y,z), or -1
-  hit(x, y, z) {
-    const x0 = x - PR, x1 = x + PR, y1 = y + PH, z0 = z - PR, z1 = z + PR, b = this.bx, gw = this.gw;
+  // index of a solid box overlapping a player (h metres tall) standing with feet at (x,y,z), or -1
+  hit(x, y, z, h = PH) {
+    const x0 = x - PR, x1 = x + PR, y1 = y + h, z0 = z - PR, z1 = z + PR, b = this.bx, gw = this.gw;
     const ix0 = this.ci(x0), ix1 = this.ci(x1), iz0 = this.ci(z0), iz1 = this.ci(z1);
     for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
       const cell = this.cells[ix + iz * gw];
@@ -138,17 +142,18 @@ function slide(w, p, axis, d) {
   if (d === 0) return;
   const b = w.bx;
   if (axis === 0) p.x += d; else if (axis === 2) p.z += d; else p.y += d;
+  const h = p.h || PH;
   for (let it = 0; it < 4; it++) {
-    const i = w.hit(p.x, p.y, p.z);
+    const i = w.hit(p.x, p.y, p.z, h);
     if (i < 0) return;
     const o = i * 6;
     if (axis === 1) {
-      if (d < 0) { p.y = b[o + 4] + EPS; p.onGround = true; } else p.y = b[o + 1] - PH - EPS;
+      if (d < 0) { p.y = b[o + 4] + EPS; p.onGround = true; } else p.y = b[o + 1] - h - EPS;
       p.vy = 0;
     } else {
       const top = b[o + 4];
       // walk up small ledges (stairs, curbs) instead of stopping
-      if (top - p.y <= STEP && p.vy <= 3 && w.hit(p.x, top + EPS, p.z) < 0) {
+      if (top - p.y <= STEP && p.vy <= 3 && w.hit(p.x, top + EPS, p.z, h) < 0) {
         p.y = top + EPS;
         if (p.vy < 0) p.vy = 0;
         return;
@@ -159,10 +164,36 @@ function slide(w, p, axis, d) {
   }
 }
 
+// Which way is "away from the wall" for a player in the air right next to one? Returns [nx, nz] or null.
+// Walls are the sides of buildings and props, plus the outer edge of the map.
+const WALL_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+function wallNormal(w, p, inp) {
+  const lim = w.half - PR - 0.01 - WALL_REACH, sp = Math.hypot(p.vx, p.vz) || 1;
+  let best = null, bs = -9;
+  for (const [dx, dz] of WALL_DIRS) {
+    const edge = dx ? p.x * dx > lim : p.z * dz > lim;
+    if (p.wallK === dx + dz * 2) continue; // not the same wall face twice in a row: no climbing one wall forever
+    if (!edge && w.hit(p.x + dx * WALL_REACH, p.y + 0.4, p.z + dz * WALL_REACH, 1) < 0) continue;
+    // prefer the wall you are steering or flying into
+    const s = (inp.wx * dx + inp.wz * dz) + 0.5 * (p.vx * dx + p.vz * dz) / sp;
+    if (s > bs) { bs = s; best = [-dx, -dz]; }
+  }
+  return best;
+}
+
 // p: { x, y, z (feet), vx, vy, vz, onGround, grapple: null | {x,y,z}, grappleT }
-// inp: { wx, wz (wish direction, length <= 1), jump, speed, jumpMul, grav, hang }
+//    stepPlayer also keeps: duck (crouched), sliding, h (current height), wallT (seconds until the next wall jump),
+//    wallN / wallK (the last wall kicked off)
+// inp: { wx, wz (wish direction, length <= 1), jump, speed, jumpMul, grav, hang, crouch, jumpPress (jump was just pressed) }
 export function stepPlayer(w, p, inp, dt) {
   const maxSp = RUN * (inp.speed || 1);
+  // crouching makes you shorter; you only stand back up when there is room for your head
+  if (inp.crouch) p.duck = true;
+  else if (p.duck && w.hit(p.x, p.y, p.z, PH) < 0) p.duck = false;
+  if (!p.duck) p.sliding = false;
+  p.h = p.duck ? DUCK_H : PH;
+  if (p.wallT > 0) p.wallT -= dt;
+  if (p.onGround || p.grapple) p.wallK = 0; // touching the ground or grappling lets you use any wall again
   if (p.grapple) {
     const g = p.grapple, dx = g.x - p.x, dy = g.y - (p.y + 1.1), dz = g.z - p.z, d = Math.hypot(dx, dy, dz);
     p.grappleT += dt;
@@ -176,10 +207,37 @@ export function stepPlayer(w, p, inp, dt) {
   }
   if (!p.grapple) {
     if (p.onGround) {
-      const k = Math.min(1, 12 * dt);
-      p.vx += (inp.wx * maxSp - p.vx) * k; p.vz += (inp.wz * maxSp - p.vz) * k;
+      let sp = Math.hypot(p.vx, p.vz);
+      if (p.duck && !p.sliding && sp > SLIDE_MIN) p.sliding = true; // fast enough: crouching turns into a slide
+      if (p.sliding) {
+        // keep the speed, steer a little, lose it slowly, and pick up speed down hills
+        p.vx += inp.wx * SLIDE_STEER * dt; p.vz += inp.wz * SLIDE_STEER * dt;
+        const s2 = Math.hypot(p.vx, p.vz) || 1; p.vx *= sp / s2; p.vz *= sp / s2;
+        if (w.hills.length) {
+          const e = 0.3, gx = (w.groundH(p.x + e, p.z) - w.groundH(p.x - e, p.z)) / (2 * e), gz = (w.groundH(p.x, p.z + e) - w.groundH(p.x, p.z - e)) / (2 * e);
+          p.vx -= gx * GRAV * 0.6 * dt; p.vz -= gz * GRAV * 0.6 * dt;
+        }
+        sp = Math.hypot(p.vx, p.vz);
+        const k = sp > 0 ? Math.max(0, sp - SLIDE_FRIC * dt) / sp : 0;
+        p.vx *= k; p.vz *= k;
+        if (sp * k < SLIDE_END) p.sliding = false;
+      } else {
+        const k = Math.min(1, 12 * dt), top = maxSp * (p.duck ? DUCK_SPEED : 1);
+        p.vx += (inp.wx * top - p.vx) * k; p.vz += (inp.wz * top - p.vz) * k;
+      }
       if (inp.jump) { p.vy = JUMP * (inp.jumpMul || 1); p.onGround = false; }
     } else {
+      if (inp.jumpPress && !(p.wallT > 0)) {
+        const n = wallNormal(w, p, inp);
+        if (n) { // kick off the wall: lose the speed going into it, get pushed away and up
+          const into = p.vx * n[0] + p.vz * n[1];
+          if (into < 0) { p.vx -= n[0] * into; p.vz -= n[1] * into; }
+          p.vx += n[0] * WALL_PUSH; p.vz += n[1] * WALL_PUSH;
+          if (inp.wx * n[0] + inp.wz * n[1] >= 0) { p.vx += inp.wx * 2; p.vz += inp.wz * 2; } // steer the kick a little
+          p.vy = WALL_UP * (inp.jumpMul || 1);
+          p.wallT = WALL_CD; p.wallN = n; p.wallK = -n[0] - n[1] * 2;
+        }
+      }
       const cur = Math.hypot(p.vx, p.vz), lim = Math.max(cur, maxSp);
       let nvx = p.vx + inp.wx * AIR * dt, nvz = p.vz + inp.wz * AIR * dt;
       const sp = Math.hypot(nvx, nvz);
