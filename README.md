@@ -39,7 +39,7 @@ Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need
 | Mouse | Aim |
 | Left click | Shoot (infinite ammo) |
 | Right click / E | Grapple zip - hold to fly to the spot, keep holding to hang there |
-| 1-4 / mouse wheel | Swap guns |
+| 1-5 / mouse wheel | Swap guns |
 | Tab | Scores |
 | Esc | Menu (mouse speed, volume, shadows, cartoon outlines) |
 | K | Vote to skip a monster round |
@@ -59,7 +59,9 @@ Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need
 
 - **Monster rounds:** every 3rd round, or off.
 
-Guns: Pistol "Pew Pew", Shotgun "Ka-Blammo", Rocket Launcher "Big Whoosh", Grenade Launcher "Bloop Tube".
+Guns (all with endless ammo): Pistol "Pew Pew" (weak, always with you), Shotgun "Ka-Blammo" (one blast up close),
+Rocket Launcher "Big Whoosh" (a direct hit bonks), Grenade Launcher "Bloop Tube" (fast lobbed blasts),
+Burst Rifle "Rat-a-Tat" (three quick shots per click, strong at any range).
 Every time you spawn you get the Pew Pew plus one random bigger gun; the rest are on the map under
 tall glowing beams. Rockets and grenades blow holes in walls, cars, stairs and other small bits of
 the map. Bonked Goobers go flying as ragdolls.
@@ -70,7 +72,7 @@ Boosts: 👟 Zoomies (run fast), 🦘 Mega Jump, 🎈 Moon Mode (low gravity) - 
 Every 3rd round nobody fights each other. Instead a giant monster stomps along the streets:
 🐍 Sir Hiss-a-Lot, 🦍 Kong Bonk, 🕷️ Itsy Bitsy or 🦆 Quackzilla.
 
-- Everyone (bots too) is on one team and gets all four guns. Rockets and grenades hurt a giant
+- Everyone (bots too) is on one team and gets all five guns. Rockets and grenades hurt a giant
   1.5x as much.
 - The giant is slow, but if it can see you within about 55 m its eyes warm up for a moment and
   then fire lasers. Break its line of sight - get behind a building.

@@ -1,7 +1,7 @@
 // AI bots: path-finding on a 1 m grid, wandering to pickups, strafing, aiming with
 // skill-based wobble, and the occasional grapple zip.
 import { stepPlayer, EYE } from '../shared/physics.js';
-import { BOOST_MUL } from '../shared/constants.js';
+import { BOOST_MUL, WEAPONS } from '../shared/constants.js';
 
 // Bot difficulty levels, easiest first.
 //   jit   - how wobbly their aim is (bigger = they miss more)
@@ -22,7 +22,7 @@ export const BOT_NAMES = ['Sir Bonks-a-Lot', 'Noodle', 'Beep Boop', 'Captain Wob
   'Granny Smash', 'Toast', 'Professor Oops', 'Bubbles', 'Yeet Pete', 'Sprinkles', 'Big Tony', 'Moose'];
 
 // preferred fighting distance per weapon: [too close, comfy]
-const PREF = [[6, 22], [2, 8], [10, 26], [9, 22]];
+const PREF = [[6, 22], [2, 8], [10, 26], [9, 22], [7, 30]];
 
 class Heap {
   constructor() { this.i = []; this.f = []; }
@@ -175,9 +175,9 @@ function think(b, G, now, live) {
     ai.target = best; ai.visible = true; ai.lastSeen = [best.x, best.z]; ai.lastSeenT = now;
     // pick the best gun I own for this distance
     let bw = b.cur, bs = -1;
-    for (let w = 0; w < 4; w++) {
+    for (let w = 0; w < WEAPONS.length; w++) {
       if (!(b.inv & (1 << w))) continue;
-      const s = w === 1 ? (bd < 11 ? 5 : 0.5) : w === 2 ? (bd > 8 ? 4 : 0.2) : w === 3 ? (bd > 8 && bd < 30 ? 3.5 : 0.3) : 2;
+      const s = w === 1 ? (bd < 11 ? 5 : 0.5) : w === 2 ? (bd > 8 ? 4 : 0.2) : w === 3 ? (bd > 8 && bd < 30 ? 3.5 : 0.3) : w === 4 ? 3 : 2;
       if (s > bs) { bs = s; bw = w; }
     }
     b.cur = bw;
@@ -266,7 +266,7 @@ export function updateBot(b, G, dt, now, live, api) {
     if (now > ai.errAt) { ai.errAt = now + 350; const m = sk.jit * Math.max(4, dist); ai.err = [gauss() * m, gauss() * m * 0.6, gauss() * m]; }
     const ax = tgt.x + ai.err[0] - b.x, ay = tgt.y + (tgt.aimY || 1.0) + ai.err[1] - (b.y + EYE), az = tgt.z + ai.err[2] - b.z, ah = Math.hypot(ax, az);
     dyaw = Math.atan2(-ax, -az); dpitch = Math.atan2(ay, ah);
-    if (b.cur === 3) dpitch += 0.5 * Math.asin(Math.min(0.95, 20 * ah / 625)); // lob grenades
+    if (b.cur === 3) dpitch += 0.5 * Math.asin(Math.min(0.95, WEAPONS[3].grav * ah / (WEAPONS[3].speed * WEAPONS[3].speed))); // lob grenades
     else if (b.cur === 2) dpitch -= Math.min(0.2, 0.9 / Math.max(3, ah));      // rockets at the feet
   } else if (l > 0.1) dyaw = Math.atan2(-wx, -wz);
   const maxTurn = sk.turn * dt;

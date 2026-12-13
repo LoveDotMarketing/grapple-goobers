@@ -32,6 +32,7 @@ function noise(dur, vol, f0, f1, delay = 0) {
 // every effect takes a loudness 0..1 (used to make far-away sounds quieter)
 export const sfx = {
   pistol(v = 1) { tone('square', 880, 180, 0.09, 0.22 * v); noise(0.06, 0.25 * v, 4000, 800); },
+  burst(v = 1) { tone('square', 1250, 320, 0.05, 0.2 * v); noise(0.05, 0.3 * v, 5500, 1200); },
   shotgun(v = 1) { noise(0.28, 0.7 * v, 2600, 250); tone('sawtooth', 160, 50, 0.18, 0.3 * v); },
   rocket(v = 1) { noise(0.45, 0.35 * v, 500, 2400); tone('sawtooth', 220, 70, 0.3, 0.2 * v); },
   grenade(v = 1) { tone('sine', 320, 90, 0.16, 0.5 * v); noise(0.05, 0.2 * v, 1200, 400); },

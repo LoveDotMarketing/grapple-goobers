@@ -1,7 +1,7 @@
 // Grapple Goobers - browser game client.
 import * as THREE from 'three';
 import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE } from '/shared/physics.js';
-import { WEAPONS, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE } from '/shared/constants.js';
+import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE } from '/shared/constants.js';
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
@@ -77,7 +77,7 @@ const S = {
 };
 const me = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false, grapple: null, grappleT: 0, yaw: 0, pitch: 0,
-  hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0], nextFire: 0, grappleReady: 0, gHeld: false, jumpHeld: false, safe: false,
+  hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0], nextFire: 0, burstLeft: 0, burstAt: 0, grappleReady: 0, gHeld: false, jumpHeld: false, safe: false,
 };
 const K = {}, mouse = { l: false, r: false };
 window.__gg = { S, me, K, mouse }; // handy for debugging in the browser console
@@ -178,7 +178,7 @@ function removeRemote(id) {
 function setRemoteGun(r, w) {
   r.cur = w;
   r.ud.gunMount.clear();
-  if (w >= 0 && w < 4) { const g = buildGun(w); g.scale.setScalar(1.15); r.ud.gunMount.add(g); }
+  if (w >= 0 && w < GUN_COUNT) { const g = buildGun(w); g.scale.setScalar(1.15); r.ud.gunMount.add(g); }
 }
 
 // ---------------- ragdolls ----------------
@@ -299,18 +299,19 @@ function placeMe(y) {
   me.alive = true; me.hp = MAX_HP; me.inv = y.inv; me.cur = y.cur; me.boosts = [0, 0, 0]; me.grapple = null; me.onGround = false;
   S.deathAt = null; S.stepOff = 0;
   myRope.visible = false;
+  me.burstLeft = 0;
   setViewGun(me.cur);
   UI.hudWeapons(me.inv, me.cur); UI.hudHealth(me.hp); UI.show('dead', false);
 }
 
 function switchGun(w) {
   if (!(me.inv & (1 << w)) || w === me.cur) return;
-  me.cur = w; setViewGun(w); UI.hudWeapons(me.inv, me.cur);
+  me.cur = w; me.burstLeft = 0; setViewGun(w); UI.hudWeapons(me.inv, me.cur);
   me.nextFire = Math.max(me.nextFire, performance.now() + 220);
   sfx.tick();
 }
 function cycleGun(dir) {
-  for (let i = 1; i <= 4; i++) { const w = (me.cur + dir * i + 8) % 4; if (me.inv & (1 << w)) { switchGun(w); return; } }
+  for (let i = 1; i <= GUN_COUNT; i++) { const w = (me.cur + dir * i + GUN_COUNT * 2) % GUN_COUNT; if (me.inv & (1 << w)) { switchGun(w); return; } }
 }
 
 function startRound(m) {
@@ -595,7 +596,7 @@ document.addEventListener('keydown', e => {
   if (e.code === 'Tab' && S.inRound) e.preventDefault();
   if (e.repeat) return;
   K[e.code] = true;
-  if (S.inRound && e.code.startsWith('Digit')) { const w = Number(e.code.slice(5)) - 1; if (w >= 0 && w < 4) switchGun(w); }
+  if (S.inRound && e.code.startsWith('Digit')) { const w = Number(e.code.slice(5)) - 1; if (w >= 0 && w < GUN_COUNT) switchGun(w); }
   if (S.phase === 'vote') { if (e.code === 'KeyY') vote(true); else if (e.code === 'KeyN') vote(false); }
   if (S.inRound && S.mode === 'boss' && e.code === 'KeyK' && !S.skipped) { S.skipped = true; send({ t: 'skip' }); sfx.tick(); }
 });
@@ -677,9 +678,16 @@ function updateMe(dt, now) {
 
 const basisR = new THREE.Vector3(), basisU = new THREE.Vector3(), dirV = new THREE.Vector3();
 function tryFire(now) {
-  if (!me.alive || !S.locked || !mouse.l || now < S.warmEnd || now < me.nextFire) return;
+  if (!me.alive) { me.burstLeft = 0; return; }
   const W = WEAPONS[me.cur];
-  me.nextFire = now + W.cd * 1000;
+  if (me.burstLeft > 0) { // the rest of a burst fires by itself, even if you let go
+    if (now < me.burstAt) return;
+    me.burstLeft--; me.burstAt = now + W.gap * 1000;
+  } else {
+    if (!S.locked || !mouse.l || now < S.warmEnd || now < me.nextFire) return;
+    me.nextFire = now + W.cd * 1000;
+    if (W.burst) { me.burstLeft = W.burst - 1; me.burstAt = now + W.gap * 1000; }
+  }
   S.kick = 1;
   const d = aimDir(), ox = me.x, oy = me.y + EYE, oz = me.z;
   sfx[W.key]();

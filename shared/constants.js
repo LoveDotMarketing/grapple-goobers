@@ -1,11 +1,18 @@
 // Shared game numbers used by both the server and the browser.
 
+// Every gun has endless ammo, so each one needs its own job:
+//   Pew Pew = weak but always there, Ka-Blammo = one blast up close, Rat-a-Tat = strong at any range,
+//   Big Whoosh = a direct hit bonks, Bloop Tube = fast lobbed blasts around corners.
+// kind 'hit' = instant shot, 'proj' = flying thing that explodes. burst = shots per trigger pull, gap = seconds between them.
 export const WEAPONS = [
-  { id: 0, key: 'pistol', name: 'Pistol', silly: 'Pew Pew', icon: '🔫', kind: 'hit', dmg: 17, pellets: 1, spread: 0.006, cd: 0.3, range: 140, color: 0x29c7ff },
-  { id: 1, key: 'shotgun', name: 'Shotgun', silly: 'Ka-Blammo', icon: '💥', kind: 'hit', dmg: 10, pellets: 9, spread: 0.075, cd: 0.85, range: 50, color: 0xff8a1f },
-  { id: 2, key: 'rocket', name: 'Rocket Launcher', silly: 'Big Whoosh', icon: '🚀', kind: 'proj', speed: 46, radius: 5.5, dmg: 105, cd: 1.1, fuse: 5, grav: 0, color: 0x5be04a },
-  { id: 3, key: 'grenade', name: 'Grenade Launcher', silly: 'Bloop Tube', icon: '💣', kind: 'proj', speed: 25, radius: 6, dmg: 110, cd: 0.9, fuse: 1.9, grav: 20, color: 0xc65bff },
+  { id: 0, key: 'pistol', name: 'Pistol', silly: 'Pew Pew', icon: '🔫', kind: 'hit', dmg: 14, pellets: 1, spread: 0.008, cd: 0.36, range: 120, color: 0x29c7ff },
+  { id: 1, key: 'shotgun', name: 'Shotgun', silly: 'Ka-Blammo', icon: '💥', kind: 'hit', dmg: 11, pellets: 10, spread: 0.062, cd: 0.75, range: 55, color: 0xff8a1f },
+  { id: 2, key: 'rocket', name: 'Rocket Launcher', silly: 'Big Whoosh', icon: '🚀', kind: 'proj', speed: 60, radius: 6.5, dmg: 130, cd: 0.95, fuse: 5, grav: 0, color: 0x5be04a },
+  { id: 3, key: 'grenade', name: 'Grenade Launcher', silly: 'Bloop Tube', icon: '💣', kind: 'proj', speed: 30, radius: 7, dmg: 130, cd: 0.7, fuse: 1.7, grav: 20, color: 0xc65bff },
+  { id: 4, key: 'burst', name: 'Burst Rifle', silly: 'Rat-a-Tat', icon: '🎯', kind: 'hit', dmg: 15, pellets: 1, burst: 3, gap: 0.075, spread: 0.005, cd: 0.62, range: 150, color: 0xff3b6b },
 ];
+export const GUN_COUNT = WEAPONS.length;
+export const ALL_GUNS = (1 << GUN_COUNT) - 1; // inventory with every gun in it
 
 export const BOOSTS = [
   { key: 'speed', name: 'Zoomies', icon: '👟', color: 0xffd23f, dur: 10 },

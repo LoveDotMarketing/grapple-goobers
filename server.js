@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { generateMap } from './shared/mapgen.js';
 import { World, stepProjectile, rayBox, PR, PH, EYE } from './shared/physics.js';
-import { WEAPONS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
+import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
 import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 
@@ -139,9 +139,9 @@ function lanUrls() {
 // ---------------- spawning ----------------
 function resetForSpawn(e) {
   e.hp = MAX_HP; e.alive = true; e.grapple = null; e.grappleT = 0; e.vx = e.vy = e.vz = 0; e.onGround = false; e.boosts = [0, 0, 0];
-  if (G.mode === 'boss') { e.inv = 15; e.cur = 2; } // everybody gets every gun to fight the giant
-  else if (G.roundGun >= 0) { e.inv = G.fx === 'bonus' ? 15 : 1 << G.roundGun; e.cur = G.roundGun; }
-  else { const g = 1 + rand(3); e.inv = 1 | (1 << g); e.cur = g; } // the Pew Pew plus one random bigger gun
+  if (G.mode === 'boss') { e.inv = ALL_GUNS; e.cur = 2; } // everybody gets every gun to fight the giant
+  else if (G.roundGun >= 0) { e.inv = G.fx === 'bonus' ? ALL_GUNS : 1 << G.roundGun; e.cur = G.roundGun; }
+  else { const g = 1 + rand(GUN_COUNT - 1); e.inv = 1 | (1 << g); e.cur = g; } // the Pew Pew plus one random bigger gun
   e.safeUntil = Date.now() + 2000; e.pitch = 0;
   if (e.ai) initBot(e);
 }
@@ -163,7 +163,8 @@ function buildPickups() {
   if (s.guns !== 'roulette') {
     let spots = m.gunSpots.slice();
     if (s.guns === 'random') shuffle(spots);
-    for (const g of spots) G.pickups.push({ k: 'g', t: s.guns === 'random' ? 1 + rand(3) : g.w, x: g.x, y: g.y, z: g.z, on: true, at: 0 });
+    // fixed spots: the map only knows the older guns, so every 4th spot holds the Rat-a-Tat
+    spots.forEach((g, i) => G.pickups.push({ k: 'g', t: s.guns === 'random' ? 1 + rand(GUN_COUNT - 1) : i % 4 === 3 ? 4 : g.w, x: g.x, y: g.y, z: g.z, on: true, at: 0 }));
   }
   const bs = shuffle(m.boostSpots.slice()).slice(0, Math.max(3, Math.round(m.boostSpots.length * (bonus ? 0.5 : 0.25))));
   for (const b of bs) G.pickups.push({ k: 'b', t: rand(3), x: b.x, y: b.y, z: b.z, on: true, at: 0 });
@@ -221,7 +222,7 @@ function nextRound() {
     const w = b.x1 - b.x0, h = b.y1 - b.y0, d = b.z1 - b.z0;
     if (b.y1 > 0.45 && Math.max(w, d) <= 10 && h <= 5 && w * h * d <= 40) G.breakable.push(i);
   });
-  if (s.guns === 'roulette') { let g; do { g = rand(4); } while (g === G.roundGun); G.roundGun = g; } else G.roundGun = -1;
+  if (s.guns === 'roulette') { let g; do { g = rand(GUN_COUNT); } while (g === G.roundGun); G.roundGun = g; } else G.roundGun = -1;
   // every 3rd round is a monster round; the round after one gets a twist that depends on how it went
   G.mode = s.monsters && G.round % BOSS_EVERY === 0 ? 'boss' : 'pvp';
   G.fx = G.mode === 'pvp' ? G.pendingFx : null; G.pendingFx = null;
@@ -325,7 +326,7 @@ function damage(e, byId, amt, w) {
 
 function spawnProj(owner, w, o, d) {
   const W = WEAPONS[w];
-  const p = { id: G.nextProj++, by: owner.id, w, x: o[0], y: o[1], z: o[2], vx: d[0] * W.speed, vy: d[1] * W.speed + (w === 3 ? 3 : 0), vz: d[2] * W.speed, t: 0, grav: W.grav || 0, fuse: W.fuse, rest: false };
+  const p = { id: G.nextProj++, by: owner.id, w, x: o[0], y: o[1], z: o[2], vx: d[0] * W.speed, vy: d[1] * W.speed + (W.grav ? 3 : 0), vz: d[2] * W.speed, t: 0, grav: W.grav || 0, fuse: W.fuse, rest: false };
   G.projs.push(p);
   cast({ t: 'proj', id: p.id, by: p.by, w, o: [r2(p.x), r2(p.y), r2(p.z)], v: [r2(p.vx), r2(p.vy), r2(p.vz)] });
 }
@@ -389,6 +390,10 @@ function stepProjs(dt) {
 function botFire(b, sk, now) {
   const W = WEAPONS[b.cur];
   b.nextFire = now + W.cd * 1000 / sk.rate;
+  if (W.burst) { // quick shots inside a burst, then the normal wait
+    b.burstN = (b.burstN || 0) + 1;
+    if (b.burstN < W.burst) b.nextFire = now + W.gap * 1000; else b.burstN = 0;
+  } else b.burstN = 0;
   const ox = b.x, oy = b.y + EYE, oz = b.z;
   const dirFor = sp => {
     const yaw = b.yaw + (Math.random() - 0.5) * 2 * sp, pitch = b.pitch + (Math.random() - 0.5) * 2 * sp, cp = Math.cos(pitch);
@@ -432,7 +437,7 @@ function doPickups(now) {
     if (!p.on) {
       if (now >= p.at) {
         p.on = true;
-        if (p.k === 'b') p.t = rand(3); else if (G.settings.guns === 'random') p.t = 1 + rand(3);
+        if (p.k === 'b') p.t = rand(3); else if (G.settings.guns === 'random') p.t = 1 + rand(GUN_COUNT - 1);
         cast({ t: 'pon', i, k: p.t });
       }
       continue;
@@ -597,15 +602,17 @@ function onMessage(ws, m) {
       const d = m.d;
       if (!e.alive || G.phase !== 'playing' || !Array.isArray(d) || d.length < 10 || !d.every(num)) return;
       e.x = d[0]; e.y = d[1]; e.z = d[2]; e.yaw = d[3]; e.pitch = d[4];
-      if (d[5] >= 0 && d[5] < 4 && (e.inv & (1 << d[5]))) e.cur = d[5];
+      if (d[5] >= 0 && d[5] < GUN_COUNT && (e.inv & (1 << d[5]))) e.cur = d[5];
       e.grapple = d[6] ? { x: d[7], y: d[8], z: d[9] } : null;
       break;
     }
     case 'shot': {
       const W = WEAPONS[m.w];
       if (!e.alive || G.phase !== 'playing' || now < G.warmUntil || !W || W.kind !== 'hit' || !(e.inv & (1 << m.w))) return;
-      if (now - e.lastFire < W.cd * 700) return;
-      e.lastFire = now;
+      if (now - e.lastFire < W.cd * 700) { // too soon for a new trigger pull: only the rest of a burst may pass
+        if (!W.burst || e.burstW !== m.w || e.burstN >= W.burst) return;
+        e.burstN++;
+      } else { e.lastFire = now; e.burstW = m.w; e.burstN = 1; }
       if (vec3(m.o) && Array.isArray(m.e)) cast({ t: 'shot', id: e.id, w: m.w, o: m.o.slice(0, 3), e: m.e.slice(0, 12).filter(vec3) }, e.id);
       if (Array.isArray(m.h)) for (const h of m.h.slice(0, 8)) {
         if (!Array.isArray(h) || !num(h[1])) continue;
