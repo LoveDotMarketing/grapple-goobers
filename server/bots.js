@@ -162,7 +162,7 @@ function think(b, G, now, live) {
   // In a monster round everyone is on one team, so only monsters are enemies.
   // In a normal round with mini monsters about, they are fair game too.
   let best = null, bd = 85;
-  const mobs = G.mobs || [], boss = G.mode === 'boss';
+  const mobs = G.mobs || [], boss = G.mode === 'boss' || G.mode === 'horde'; // team rounds: only monsters are enemies
   const foes = boss ? mobs : mobs.length ? [...G.ents.values(), ...mobs] : G.ents.values();
   for (const e of foes) {
     if (e === b || !e.alive) continue;
@@ -190,9 +190,9 @@ function think(b, G, now, live) {
   if (ai.visible) {
     if (bd - (best.r || 0) <= PREF[b.cur][1]) ai.path = null;
     else if (now > ai.repathAt) { setPath(ai, nav.path(b.x, b.z, best.x, best.z)); ai.repathAt = now + 800; }
-  } else if (boss && mobs[0] && mobs[0].alive) {
-    // can't see the giant: go and find it
-    if (now > ai.repathAt) { setPath(ai, nav.path(b.x, b.z, mobs[0].x, mobs[0].z)); ai.repathAt = now + 2500; }
+  } else if (boss && mobs.some(m => m.alive)) {
+    // can't see a monster: go and find one
+    if (now > ai.repathAt) { const m = mobs.find(o => o.alive); setPath(ai, nav.path(b.x, b.z, m.x, m.z)); ai.repathAt = now + 2500; }
   } else if (ai.target && ai.lastSeen) {
     if (now > ai.repathAt) { setPath(ai, nav.path(b.x, b.z, ai.lastSeen[0], ai.lastSeen[1])); ai.repathAt = now + 2500; }
   } else if (!ai.path || ai.pi >= ai.path.length || now > ai.goalUntil) {

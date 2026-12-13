@@ -36,5 +36,11 @@ export const MONSTERS = [
 ];
 export const MINI_SCALE = 0.2;
 
+// Horde gremlins: simple creatures that run at you and bite. r = half-width, h = height, spd = run speed, dmg = one bite.
+export const HORDE = [
+  { key: 'grunt', name: 'Gremlin', r: 0.45, h: 1.15, hp: 40, spd: 5.4, dmg: 10, scale: 1, color: 0x7bd843, dark: 0x3f8f1f },
+  { key: 'brute', name: 'Big Gremlin', r: 0.85, h: 2.1, hp: 260, spd: 3.7, dmg: 26, scale: 1.85, color: 0xb04bd8, dark: 0x6a2391 },
+];
+
 export const PART_COUNT = 12; // how many heads / torsos / legs exist
 export const MAX_HP = 100;

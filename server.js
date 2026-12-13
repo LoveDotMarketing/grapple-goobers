@@ -11,6 +11,7 @@ import { World, stepProjectile, rayBox, PR, PH, EYE, DUCK_H } from './shared/phy
 import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
 import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
+import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -61,12 +62,12 @@ function newRoom(code, open) {
   return {
     code,
     phase: 'lobby', // lobby | playing | vote | results | final
-    settings: { open, map: 'random', size: 'medium', guns: 'random', bots: 3, skill: 'easy', rounds: 5, minutes: 3, monsters: true },
+    settings: { open, map: 'random', size: 'medium', guns: 'random', bots: 3, skill: 'easy', rounds: 5, minutes: 3, monsters: true, horde: 'off' },
     ents: new Map(), nextId: 1, hostId: 0,
     round: 0, map: null, world: null, nav: null, savedId: null,
     pickups: [], projs: [], nextProj: 1, roundGun: -1,
     endsAt: 0, warmUntil: 0, phaseUntil: 0, votes: new Map(), voteOpen: false, snapAcc: 0,
-    // monster rounds: mode is 'pvp' or 'boss'; fx is this round's twist ('bonus' guns or 'minis'), pendingFx the next one's
+    // modes: 'pvp', 'boss' (monster round) or 'horde' (everyone against waves of gremlins); fx is this round's twist ('bonus' guns or 'minis'), pendingFx the next one's
     mode: 'pvp', mobs: [], nextMob: 10001, fx: null, pendingFx: null, bossRes: null, bossName: '', skips: new Set(),
   };
 }
@@ -225,7 +226,9 @@ function nextRound() {
   if (s.guns === 'roulette') { let g; do { g = rand(GUN_COUNT); } while (g === G.roundGun); G.roundGun = g; } else G.roundGun = -1;
   // every 3rd round is a monster round; the round after one gets a twist that depends on how it went
   G.mode = s.monsters && G.round % BOSS_EVERY === 0 ? 'boss' : 'pvp';
-  G.fx = G.mode === 'pvp' ? G.pendingFx : null; G.pendingFx = null;
+  // horde rounds: everyone teams up against waves of gremlins (every round, or every other round)
+  if (G.mode === 'pvp' && (s.horde === 'all' || (s.horde === 'some' && G.round % 2 === 0))) G.mode = 'horde';
+  if (G.mode === 'pvp') { G.fx = G.pendingFx; G.pendingFx = null; } else G.fx = null;
   if (TEST_FX && G.round === 1 && G.mode === 'pvp') G.fx = TEST_FX;
   G.mobs = []; G.bossRes = null; G.skips = new Set();
   buildPickups();
@@ -236,10 +239,11 @@ function nextRound() {
   for (const e of G.ents.values()) { e.alive = false; e.kills = 0; e.deaths = 0; e.dmg = 0; }
   for (const e of G.ents.values()) { resetForSpawn(e); placeAtSpawn(e); e.safeUntil = G.warmUntil + 1500; }
   if (G.mode === 'boss') G.bossName = spawnBoss(G).name;
+  else if (G.mode === 'horde') startHorde(G, now);
   else if (G.fx === 'minis') spawnMinis(G);
   cast(roster());
   for (const e of G.ents.values()) if (e.ws) send(e.ws, roundMsg(e));
-  console.log(`Round ${G.round}/${s.rounds}: "${map.name}" (${map.size}, ${map.boxes.length} boxes)${G.mode === 'boss' ? ' MONSTER ROUND: ' + G.bossName : G.fx ? ' twist: ' + G.fx : ''}`);
+  console.log(`Round ${G.round}/${s.rounds}: "${map.name}" (${map.size}, ${map.boxes.length} boxes)${G.mode === 'boss' ? ' MONSTER ROUND: ' + G.bossName : G.mode === 'horde' ? ' HORDE ROUND' : G.fx ? ' twist: ' + G.fx : ''}`);
 }
 
 function endRound() {
@@ -256,6 +260,7 @@ function endRound() {
     const list = [...G.ents.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
     const top = list.length ? list[0].kills : 0;
     winners = top > 0 ? list.filter(e => e.kills === top) : [];
+    if (G.mode === 'horde' && G.horde) boss = { horde: true, wave: G.horde.wave };
   }
   for (const e of winners) e.wins++;
   for (const e of G.ents.values()) { e.alive = false; e.grapple = null; }
@@ -308,7 +313,7 @@ function toLobby() {
 // ---------------- combat ----------------
 function damage(e, byId, amt, w) {
   if (!e || !e.alive || G.phase !== 'playing') return;
-  if (G.mode === 'boss' && byId !== e.id && G.ents.has(byId)) return; // in a monster round everyone is on the same team
+  if (G.mode !== 'pvp' && byId !== e.id && G.ents.has(byId)) return; // in monster and horde rounds everyone is on the same team
   const now = Date.now();
   if (now < e.safeUntil) return;
   amt = Math.round(amt);
@@ -485,7 +490,8 @@ function tickRoom(now, dt) {
       }
     }
     if (G.navDirty && now - G.navDirty > 1200) { G.nav = new NavGrid(G.world); G.navDirty = 0; } // bots learn about new holes in walls
-    if (G.mobs.length) updateMobs(G, dt, now, live, mobApi);
+    if (G.mode === 'horde') updateHorde(G, dt, now, live, mobApi);
+    else if (G.mobs.length) updateMobs(G, dt, now, live, mobApi);
     if (G.mode === 'boss' && now - (G.scoreAt || 0) > 2000) { G.scoreAt = now; cast(scores()); } // keep the monster-damage scoreboard fresh
     stepProjs(dt);
     doPickups(now);
@@ -499,7 +505,10 @@ function tickRoom(now, dt) {
         const g = e.grapple;
         p.push([e.id, r2(e.x), r2(e.y), r2(e.z), r2(e.yaw), r2(e.pitch), e.hp, e.cur, fl, g ? r2(g.x) : 0, g ? r2(g.y) : 0, g ? r2(g.z) : 0]);
       }
-      cast(G.mobs.length ? { t: 's', p, m: mobSnap(G) } : { t: 's', p });
+      if (G.mode === 'horde') { // gremlins move slowly enough to send them every other update
+        G.horde.snap ^= 1;
+        cast(G.horde.snap ? { t: 's', p, ...hordeSnap(G) } : { t: 's', p });
+      } else cast(G.mobs.length ? { t: 's', p, m: mobSnap(G) } : { t: 's', p });
     }
     if (now >= G.endsAt) endRound();
   } else if (G.phase === 'vote') {
@@ -524,10 +533,11 @@ function applySettings(s) {
   const S = G.settings;
   if (typeof s.open === 'boolean') S.open = s.open;
   if (typeof s.monsters === 'boolean') S.monsters = s.monsters;
+  if (['off', 'some', 'all'].includes(s.horde)) S.horde = s.horde;
   if (s.map === 'random' || s.map === 'shuffle' || SAVED.some(m => m.id === s.map)) S.map = s.map;
   if (['small', 'medium', 'large', 'random'].includes(s.size)) S.size = s.size;
   if (['random', 'fixed', 'roulette'].includes(s.guns)) S.guns = s.guns;
-  if (Number.isInteger(s.bots) && s.bots >= 0 && s.bots <= 8) S.bots = s.bots;
+  if (Number.isInteger(s.bots) && s.bots >= 0 && s.bots <= 16) S.bots = s.bots;
   if (typeof s.skill === 'string' && Object.hasOwn(SKILLS, s.skill)) S.skill = s.skill;
   if (Number.isInteger(s.rounds) && s.rounds >= 1 && s.rounds <= 15) S.rounds = s.rounds;
   if (num(s.minutes) && s.minutes >= 1 && s.minutes <= 15) S.minutes = s.minutes;

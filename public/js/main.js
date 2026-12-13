@@ -1,8 +1,9 @@
 // Grapple Goobers - browser game client.
 import * as THREE from 'three';
 import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE, DUCK_H, DUCK_EYE } from '/shared/physics.js';
-import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE } from '/shared/constants.js';
+import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE, HORDE } from '/shared/constants.js';
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
+import { HordeView } from './horde.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE, setDetail } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
 import { FX, CONFETTI } from './fx.js';
@@ -45,6 +46,7 @@ sun.shadow.mapSize.set(2048, 2048);
 }
 scene.add(hemi, sun, sun.target);
 const fx = new FX(scene);
+const hordeView = new HordeView(scene);
 
 // the gun you hold is drawn in its own little scene on top, so it never pokes through walls
 const vmScene = new THREE.Scene(), vmCam = new THREE.PerspectiveCamera(60, 1, 0.01, 10);
@@ -252,7 +254,38 @@ function syncMobs(list) {
   }
   for (const o of [...S.mobs.values()]) if (!seen.has(o.id)) removeMob(o);
 }
+// Horde gremlins live in S.mobs too (so shots hit them like any monster), but they are light: no model of their own.
+function syncHorde(list, hw) {
+  const seen = new Set();
+  for (const a of list) {
+    seen.add(a[0]);
+    let o = S.mobs.get(a[0]);
+    if (!o) {
+      const T = HORDE[a[1]] || HORDE[0];
+      o = { isMob: true, horde: true, type: a[1], id: a[0], x: a[2], z: a[3], y: S.world.groundH(a[2], a[3]), yaw: a[4], r: T.r, h: T.h, hp: a[5], flash: 0, phase: Math.random() * 6, pop: 0.2 };
+      S.mobs.set(o.id, o); S.mobNames.set(o.id, 'a ' + T.name);
+    }
+    o.tx = a[2]; o.tz = a[3]; o.tyaw = a[4]; o.hp = a[5];
+  }
+  for (const o of [...S.mobs.values()]) if (o.horde && !seen.has(o.id)) S.mobs.delete(o.id);
+  if (hw) S.hw = hw;
+}
+function updateHorde(dt, t) {
+  if (S.phase !== 'playing' || S.mode !== 'horde') { hordeView.clear(); return; }
+  const k = Math.min(1, dt * 9), list = [];
+  for (const o of S.mobs.values()) {
+    if (!o.horde) continue;
+    const px = o.x, pz = o.z;
+    o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.yaw += angDiff(o.yaw, o.tyaw) * k;
+    o.y = S.world.groundH(o.x, o.z);
+    o.phase += Math.hypot(o.x - px, o.z - pz) * 2.6 + dt * 1.5;
+    o.flash = Math.max(0, o.flash - dt * 6); o.pop = Math.min(1, o.pop + dt * 3);
+    list.push(o);
+  }
+  hordeView.draw(list, t);
+}
 function removeMob(o) {
+  if (o.horde) { S.mobs.delete(o.id); return; }
   scene.remove(o.g, o.beams[0], o.beams[1]);
   for (const b of o.beams) b.material.dispose();
   S.mobs.delete(o.id);
@@ -261,6 +294,7 @@ function clearMobs() { for (const o of [...S.mobs.values()]) removeMob(o); }
 
 function updateMobs(dt, t) {
   for (const o of S.mobs.values()) {
+    if (o.horde) continue; // drawn all together by updateHorde
     if (S.phase !== 'playing') { o.g.visible = false; o.beams[0].visible = o.beams[1].visible = false; continue; }
     const k = Math.min(1, dt * 10), px = o.x, pz = o.z;
     o.x += (o.tx - o.x) * k; o.y += (o.ty - o.y) * k; o.z += (o.tz - o.z) * k; o.yaw += angDiff(o.yaw, o.tyaw) * k;
@@ -335,8 +369,13 @@ function startRound(m) {
   S.mode = m.mode || 'pvp'; S.fx = m.fx || null; S.skipN = 0; S.skipNeed = 0; S.skipped = false; S.bossHud = '';
   clearMobs(); S.mobNames.clear();
   const boss = S.mode === 'boss', B = MONSTERS[m.boss] || MONSTERS[0];
-  UI.show('boss', boss); $('hud').classList.toggle('bossOn', boss);
-  if (boss) {
+  const horde = S.mode === 'horde'; S.hw = [0, 0, 0]; S.hordeHud = '';
+  UI.show('boss', boss || horde); $('hud').classList.toggle('bossOn', boss || horde);
+  if (horde) {
+    $('bossName').textContent = '👹 Gremlin horde'; $('bossFill').style.width = '100%'; $('bossSkip').textContent = 'Get ready…';
+    UI.announce('HORDE ROUND!', 'Team up! Waves of gremlins are coming. Most bonks wins the round.', 5000);
+    sfx.roar();
+  } else if (boss) {
     $('bossName').textContent = `${B.icon} ${B.name}`; $('bossFill').style.width = '100%';
     UI.announce('MONSTER ROUND!', `Team up and bonk ${B.name} before time runs out!`, 5000);
     sfx.roar();
@@ -415,7 +454,7 @@ const H = {
       if (r.cur !== a[7]) setRemoteGun(r, a[7]);
       r.grap = (a[8] & 2) ? [a[9], a[10], a[11]] : null;
     }
-    syncMobs(m.m || []);
+    if (S.mode === 'horde') { if (m.h) syncHorde(m.h, m.hw); } else syncMobs(m.m || []);
   },
   dmg(m) {
     if (m.to === S.id) {
@@ -428,6 +467,15 @@ const H = {
   },
   mdead(m) { // a monster got bonked
     const o = S.mobs.get(m.id), name = S.mobNames.get(m.id) || 'a monster';
+    if (S.mode === 'horde') { // gremlins pop quietly: no line in the feed for every one of a crowd
+      if (o) {
+        const T = HORDE[o.type] || HORDE[0];
+        fx.burst(o.x, o.y + o.h * 0.5, o.z, o.type ? 40 : 14, [T.color, T.dark, 0xffffff, 0xffe066], o.type ? 9 : 6, 0.9, 0.13);
+        sfx.bonk(volAt(o.x, o.y, o.z) * (o.type ? 0.9 : 0.5));
+        S.mobs.delete(o.id);
+      }
+      return;
+    }
     UI.addFeed(`<b>${esc(nameOf(m.by))}</b> bonked ${esc(name)}!`);
     if (!o) return;
     const cy = o.y + o.h * 0.5;
@@ -440,6 +488,7 @@ const H = {
     }
     removeMob(o);
   },
+  wave(m) { S.hw = [m.n, m.total, m.total]; UI.announce(`Wave ${m.n}`, `${m.total} gremlins incoming!`, 2200); sfx.beep(); },
   skipv(m) { S.skipN = m.n; S.skipNeed = m.need; },
   bust(m) { // an explosion smashed some bits of the map
     if (!S.world || !S.map) return;
@@ -455,7 +504,7 @@ const H = {
     if (n) sfx.crumble(Math.max(0.1, volAt(x, y, z)));
   },
   kill(m) {
-    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : '⚡'; // ⚡ = laser eyes
+    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : '⚡'; // ⚡ = laser eyes, 🦷 = gremlin bite
     UI.addFeed(m.k === m.v ? `${esc(nameOf(m.v))} bonked themselves 🤦` : `<b>${esc(nameOf(m.k))}</b> ${icon} ${esc(nameOf(m.v))}`);
     if (m.v === S.id) die(m.k, m.w);
     else {
@@ -535,7 +584,10 @@ const H = {
     S.scoresShown = false;
     const names = m.winners.map(nameOf), b = m.boss;
     clearMobs(); UI.show('boss', false);
-    if (b) {
+    if (b && b.horde) {
+      $('reTitle').textContent = `👹 You got to wave ${b.wave}! Top gremlin bonker: ${names.join(' & ') || 'nobody'}`;
+      $('reFx').textContent = '';
+    } else if (b) {
       $('reTitle').textContent = b.res === 'won' ? `🏆 You beat ${b.name}! Top monster masher: ${names.join(' & ') || 'everyone'}`
         : b.res === 'skip' ? `⏭️ Monster round skipped - ${b.name} wanders off` : `💀 ${b.name} won this time…`;
       $('reFx').textContent = b.next === 'bonus' ? '🎁 Reward: next round has guns and boosts everywhere!'
@@ -716,7 +768,7 @@ function tryFire(now) {
     const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
     const wall = S.world.raycast(ox, oy, oz, dx, dy, dz, W.range);
     let tb = wall ? wall.t : W.range, target = null;
-    if (S.mode !== 'boss') for (const r of S.players.values()) { // in a monster round shots pass through team-mates
+    if (S.mode === 'pvp') for (const r of S.players.values()) { // in monster and horde rounds shots pass through team-mates
       if (!r.alive) continue;
       const t = rayBox(ox, oy, oz, dx, dy, dz, r.x - 0.45, r.y, r.z - 0.45, r.x + 0.45, r.y + (r.flags & 64 ? DUCK_H + 0.05 : 1.85), r.z + 0.45);
       if (t >= 0 && t < tb) { tb = t; target = r; }
@@ -855,6 +907,15 @@ function updateHud(now) {
       const txt = pct + '|' + (S.skipped ? `You voted to skip${tally}` : `Press K to vote to skip${tally}`);
       if (txt !== S.bossHud) { S.bossHud = txt; $('bossFill').style.width = pct + '%'; $('bossSkip').textContent = txt.split('|')[1]; }
     }
+    if (S.mode === 'horde') {
+      const [wave, left, total] = S.hw, txt = wave + '|' + left + '|' + total;
+      if (txt !== S.hordeHud) {
+        S.hordeHud = txt;
+        $('bossName').textContent = wave ? `👹 Gremlin horde: wave ${wave}` : '👹 Gremlin horde';
+        $('bossFill').style.width = (total ? Math.round(left / total * 100) : 100) + '%';
+        $('bossSkip').textContent = !wave ? 'Get ready…' : left ? `${left} left` : 'Wave cleared! Next one is coming…';
+      }
+    }
     $('grapFill').style.width = (me.grapple ? 100 : clamp(1 - (me.grappleReady - now) / 350, 0, 1) * 100) + '%';
     if (!me.alive && S.deathAt) $('dead').innerHTML = `💫 BONKED by ${esc(S.killer || '???')}!<br><small>Back in ${Math.max(0, Math.ceil((S.respawnAt - now) / 1000))}…</small>`;
     $('cross').style.display = me.alive ? '' : 'none';
@@ -887,6 +948,7 @@ function frame(now) {
     else { stepRag(myBody, dt, t); if (S.deathAt) { S.deathAt.x = myBody.rag.x; S.deathAt.y = myBody.rag.y - 0.9; S.deathAt.z = myBody.rag.z; } }
   }
   updateMobs(dt, t);
+  updateHorde(dt, t);
   updateProjs(dt);
   for (const p of S.pickups) p.update(t);
   fx.update(dt);

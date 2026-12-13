@@ -36,7 +36,7 @@ export function outline(m, thick = 0.022) {
 // A Goober is built from dozens of small shapes. Drawing each one separately (plus its outline and its shadow)
 // is what makes a crowd slow, so after building we fuse every shape that moves together into ONE coloured shape
 // and ONE outline shape. Parts that move on their own (userData.anim = true) are fused separately.
-const BODY = new THREE.MeshLambertMaterial({ vertexColors: true });
+export const BODY = new THREE.MeshLambertMaterial({ vertexColors: true });
 const bakeCache = new Map();
 const _v = new THREE.Vector3(), _n3 = new THREE.Matrix3();
 function fuse(items, colored) {
@@ -204,6 +204,24 @@ export function animateCharacter(ud, sp, ph, t, pitch) {
   ud.armL.rotation.x = -sw * 0.8;
   ud.armR.rotation.x = pitch;
   ud.head.rotation.x = pitch * 0.5;
+}
+
+// A horde gremlin: round body, big eyes, teeth, horns and pointy ears. T = an entry of HORDE (for its colours).
+// Returns the fused shapes ({ body, outline }) so a whole crowd can be drawn at once.
+export function gremlinGeo(T) {
+  const g = new THREE.Group();
+  add(g, sph(0.4), T.color, 0, 0.52, 0, { s: [1, 1.05, 0.95] });
+  eyes(g, 0.68, -0.31, 0.15, 0.1);
+  add(g, box(0.36, 0.08, 0.05), 0x2b1b4b, 0, 0.4, -0.36);
+  for (const s of [-1, 1]) {
+    add(g, cone(0.04, 0.1, 4), 0xffffff, s * 0.1, 0.4, -0.39, { r: [PI, 0, 0] });        // teeth
+    add(g, cone(0.07, 0.26, 6), T.dark, s * 0.2, 0.98, 0, { r: [0, 0, -s * 0.45] });      // horns
+    add(g, cone(0.1, 0.32, 4), T.color, s * 0.44, 0.66, 0.02, { r: [0, 0, -s * 1.25] });  // ears
+    add(g, box(0.1, 0.1, 0.32), T.dark, s * 0.38, 0.46, -0.2);                             // grabby arms
+    add(g, box(0.18, 0.12, 0.3), T.dark, s * 0.17, 0.06, -0.05);                           // feet
+  }
+  bake(g, 'gremlin' + T.key);
+  return { body: g.children.find(c => c.userData.baked === 1).geometry, outline: g.children.find(c => c.userData.baked === 2).geometry };
 }
 
 // toy guns, pointing -Z, origin at the grip

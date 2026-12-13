@@ -86,7 +86,8 @@ export function spawnMinis(G) {
 export function hurtMob(G, m, byId, amt, w, api) {
   if (!m.alive || G.phase !== 'playing') return;
   // each gun has a job: rockets and grenades hurt giants more, the shotgun shreds minis
-  if (!m.mini && (w === 2 || w === 3)) amt *= 1.5; else if (m.mini && w === 1) amt *= 2;
+  const horde = m.horde !== undefined;
+  if (horde) { /* gremlins take plain damage */ } else if (!m.mini && (w === 2 || w === 3)) amt *= 1.5; else if (m.mini && w === 1) amt *= 2;
   amt = Math.min(Math.round(amt), m.hp);
   if (!(amt > 0)) return;
   m.hp -= amt;
@@ -96,7 +97,8 @@ export function hurtMob(G, m, byId, amt, w, api) {
   if (m.hp > 0) return;
   m.alive = false; m.laser = 0; m.tgt = null;
   api.cast({ t: 'mdead', id: m.id, by: byId, w });
-  if (m.mini) {
+  if (horde) { if (by) { by.kills++; by.total++; G.scoreDirty = true; } } // a gremlin counts as a bonk
+  else if (m.mini) {
     m.respawnAt = Date.now() + MINI_RESPAWN;
     if (by) { by.kills++; by.total++; api.cast(api.scores()); } // a mini counts as a bonk
   } else api.onBossDead(m);

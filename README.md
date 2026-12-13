@@ -68,6 +68,14 @@ tall glowing beams. Rockets and grenades blow holes in walls, cars, stairs and o
 the map. Bonked Goobers go flying as ragdolls.
 Boosts: 👟 Zoomies (run fast), 🦘 Mega Jump, 🎈 Moon Mode (low gravity) - 10 seconds each.
 
+## Horde rounds
+
+Turn on **Horde rounds** in the lobby (every other round, or every round). Everyone - bots too - is on one
+team against waves of gremlins. Gremlins have no guns: they run at the nearest Goober and bite. Each wave is
+bigger and tougher than the last, and from wave 2 a few Big Gremlins join in. At most 40 are on the map at
+once. Every gremlin you bonk counts as a bonk, and the most bonks wins the round. Gremlins cannot climb, so
+high ground is safe (for now).
+
 ## Monster rounds
 
 Every 3rd round nobody fights each other. Instead a giant monster stomps along the streets:

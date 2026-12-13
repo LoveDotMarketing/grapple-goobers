@@ -106,10 +106,11 @@ export function renderRooms(list, err) {
 export function initLobby(h) {
   $('sOpen').onchange = e => h.onSet({ open: e.target.value === '1' });
   $('sMon').onchange = e => h.onSet({ monsters: e.target.value === '1' });
+  $('sHorde').onchange = e => h.onSet({ horde: e.target.value });
   $('leaveBtn').onclick = () => h.onLeave();
   $('leaveBtn2').onclick = () => h.onLeave();
   const fill = (id, a, b) => { const s = $(id); for (let i = a; i <= b; i++) { const o = document.createElement('option'); o.value = i; o.textContent = i; s.appendChild(o); } };
-  fill('sBots', 0, 8); fill('sRounds', 1, 10);
+  fill('sBots', 0, 16); fill('sRounds', 1, 10);
   const bind = (id, key, numeric) => { $(id).onchange = e => h.onSet({ [key]: numeric ? Number(e.target.value) : e.target.value }); };
   bind('sMap', 'map'); bind('sSize', 'size'); bind('sGuns', 'guns'); bind('sBots', 'bots', true); bind('sSkill', 'skill'); bind('sRounds', 'rounds', true); bind('sMin', 'minutes', true);
   $('startBtn').onclick = () => h.onStart();
@@ -131,6 +132,7 @@ export function renderLobby(S) {
     : `📣 Tell your friends the room code to let them join.`;
   $('sOpen').value = st.open ? '1' : '0'; $('sOpen').disabled = !isHost;
   $('sMon').value = st.monsters ? '1' : '0'; $('sMon').disabled = !isHost;
+  $('sHorde').value = st.horde || 'off'; $('sHorde').disabled = !isHost;
   const sm = $('sMap');
   sm.innerHTML = `<option value="random">🎲 Brand-new random map every round</option>` +
     (S.saved.length ? `<option value="shuffle">🔀 Shuffle our saved maps</option>` : '') +
