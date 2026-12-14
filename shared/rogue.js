@@ -9,7 +9,10 @@ export const RG = {
   // classRound = the shop before this round is where everyone picks a class
   rounds: 7, shopMs: 45000, classRound: 3, class2Round: 6, // class2Round: power up your class or add a second one
   startGold: 200, roundGold: 60,
-  price: { gun: 45, wmod: 55, abil: 70, amod: 45, aug: 80, pow: 90, reroll: 25 },
+  price: { gun: 45, wmod: 55, gm2: 75, gm3: 130, abil: 70, amod: 45, aug: 80, pow: 90, reroll: 25 },
+  // how likely the rarer gun modifiers are to turn up (a plain one is 1). Tier 2 gets likelier with every item you have banished;
+  // tier 3 cannot appear before round 3 and gets likelier every round after.
+  tier2: 0.28, tier2PerBan: 0.3, tier3From: 3, tier3PerRound: 0.13,
   offers: 6, modsPerGun: 3, modsPerAbility: 3, // slots count DIFFERENT modifiers; getting the same one again stacks it
   cap: { rate: 4, crit: 1, leech: 0.6, speed: 2, cdMin: 0.25 }, // stacking stops here: fire speed x4, 100% lucky, 60% healing, run speed x2, cooldowns never below a quarter
   letterEvery: 20000, letterFirst: 9000, letterMove: 30000, letterGold: 20, // B-O-N-K letters: how often a new one appears, how often each one hops to a new spot, gold for a letter you already have
@@ -33,6 +36,34 @@ export const WMODS = {
   wide: { name: 'Big Bang', icon: '💥', desc: 'Explosions 35% bigger. Other guns: 2 extra pellets or +15% damage' },
   steady: { name: 'Steady Aim', icon: '🎯', desc: 'Half the spread and +40% range. Rockets and grenades fly 30% faster' },
 };
+// ---- tier 2 and tier 3 gun modifiers: each belongs to ONE gun and only turns up if you own that gun ----
+// Tier 2 ("signature") changes how that gun plays. Tier 3 ("legendary") gives it something outrageous. You can have each one once.
+export const GMODS = {
+  p_fan: { gun: 0, tier: 2, name: 'Fan the Hammer', icon: '🤠', desc: 'Pew Pew shoots 60% faster, but sprays' },
+  p_mark: { gun: 0, tier: 2, name: 'Marked', icon: '🎯', desc: 'Pew Pew hits mark the target: it takes 25% more damage from everything for 3 seconds' },
+  p_golden: { gun: 0, tier: 3, name: 'Golden Gun', icon: '🏆', desc: 'A Pew Pew hit on anything below 40% health bonks it outright (giants take triple damage instead)' },
+  s_double: { gun: 1, tier: 2, name: 'Double Barrel', icon: '✌️', desc: 'Ka-Blammo fires two blasts per click' },
+  s_fire: { gun: 1, tier: 2, name: "Dragon's Breath", icon: '🐲', desc: 'Ka-Blammo pellets set targets on fire' },
+  s_storm: { gun: 1, tier: 3, name: 'Shrapnel Storm', icon: '🌪️', desc: 'Everything a Ka-Blammo blast hits explodes' },
+  r_cluster: { gun: 2, tier: 2, name: 'Cluster Rocket', icon: '🎇', desc: 'Big Whoosh rockets throw out three bomblets when they go off' },
+  r_jet: { gun: 2, tier: 2, name: 'Rocket Jumper', icon: '🦵', desc: 'Your own rockets never hurt you (they still launch you)' },
+  r_nuke: { gun: 2, tier: 3, name: 'Mini Nuke', icon: '☢️', desc: 'Big Whoosh: double the blast size and 80% more damage, but it reloads slower' },
+  g_impact: { gun: 3, tier: 2, name: 'Impact Fuse', icon: '💢', desc: 'Bloop Tube grenades go off the moment they touch anything' },
+  g_napalm: { gun: 3, tier: 2, name: 'Napalm', icon: '🔥', desc: 'Bloop Tube blasts leave a patch of fire behind' },
+  g_hole: { gun: 3, tier: 3, name: 'Black Hole', icon: '🕳️', desc: 'Bloop Tube grenades open a black hole that drags enemies in for 2 seconds, then blows up huge' },
+  b_long: { gun: 4, tier: 2, name: 'Five-Round Burst', icon: '🖐️', desc: 'Rat-a-Tat fires 5 shots per burst' },
+  b_chill: { gun: 4, tier: 2, name: 'Cryo Rounds', icon: '🧊', desc: 'Rat-a-Tat hits chill and slow the target' },
+  b_laser: { gun: 4, tier: 3, name: 'Lightning Rifle', icon: '⚡', desc: 'Every Rat-a-Tat hit arcs lightning to 3 nearby enemies' },
+};
+// ---- mythic powers: the third B-O-N-K reward. You get to pick one. ----
+export const MYTHICS = {
+  phoenix: { name: 'Phoenix', icon: '🐦‍🔥', desc: 'When you would be bonked you rise again on the spot at full health in a burst of fire (once every 45 seconds)' },
+  storm: { name: 'Storm Caller', icon: '⛈️', desc: 'Every 4 seconds lightning strikes the 3 nearest enemies within 25 m' },
+  midas: { name: 'Midas Touch', icon: '👑', desc: 'Double gold from everything, and every bonk heals you 10' },
+  twin: { name: 'Double Trouble', icon: '👯', desc: 'All your guns do double damage' },
+  ghost: { name: 'Ghost Walk', icon: '👻', desc: 'After every bonk nothing can hurt you for 1.5 seconds' },
+};
+
 // ---- abilities: two slots, Q and E ----
 // cd = seconds between uses. where = 'me' (the browser moves you) or 'server' (the server does it).
 export const ABILITIES = {
@@ -115,7 +146,7 @@ export const lv = (b, k, none, one, two) => { const n = cl(b, k); return n === 2
 export const powCount = (b, k) => { let n = 0; if (b && b.pows) for (const a of b.pows) if (a === k) n++; return n; };
 // how strong this Goober's power k is: the class bonus for its kind
 export const powMul = (b, k) => { const t = POWERS[k].tag; return t === 'body' ? lv(b, 'bruiser', 1, 1.5, 1.9) : t === 'elem' ? lv(b, 'pyro', 1, 1.4, 1.7) : 1; };
-export const priceOf = (o, b) => Math.round(RG.price[o.c] * lv(b, 'tycoon', 1, 0.8, 0.65));
+export const priceOf = (o, b) => Math.round((o.c === 'gmod' ? RG.price[GMODS[o.k].tier === 3 ? 'gm3' : 'gm2'] : RG.price[o.c]) * lv(b, 'tycoon', 1, 0.8, 0.65));
 
 // ---- small permanent bonuses found lying around the map ----
 export const STATS = [
@@ -127,9 +158,12 @@ export const STATS = [
   { key: 'reroll', name: '+1 re-roll', icon: '🎲', color: 0xc65bff, label: '+1 RE-ROLL' }, // not a stat: a token for new offers in the shop
 ];
 
-export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null, pows: [], cls: null, xcls: [], clsUp: false, pend: 0, r6: false, letters: 0, bonk: false });
+export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null, pows: [], cls: null, xcls: [], clsUp: false, pend: 0, r6: false, letters: 0, bonk: false,
+  gmods: {}, banish: 0, banned: [], bonkN: 0, pendDouble: 0, pendMyth: null, myth: null });
 // xcls = extra classes (at normal strength); clsUp = the first class is powered up (only ever once); pend = class choices waiting for the next shop;
-// letters = which of B-O-N-K this Goober has found (bits 1, 2, 4, 8); bonk = the B-O-N-K reward has been given (only ever once)
+// letters = which of B-O-N-K this Goober has found (bits 1, 2, 4, 8); bonkN = how many times they have spelled it (rewards: 1 a class choice,
+// 2 double a power, 3 a mythic power); bonk = all three rewards are done. gmods = tier 2 and 3 gun modifiers per gun; banish = banish tokens;
+// banned = things banished from this Goober's shop ('kind:key'); pendDouble / pendMyth = B-O-N-K choices waiting for the next shop; myth = the mythic power
 export const BONK = 'BONK';
 // how many of augment k this Goober has (they stack)
 export const augCount = (b, k) => { let n = 0; if (b) for (const a of b.augs) if (a === k) n++; return n; };
@@ -155,7 +189,7 @@ export function bodyStats(b) {
     jump: 1 + s[4] * 0.03,
     dmg: (1 + s[2] * 0.03) * Math.pow(1.35, n('glass')) * lv(b, 'sharp', 1, 1.2, 1.35),
     rate: 1 + s[3] * 0.03,
-    gold: 1 + 0.4 * n('greed') + lv(b, 'tycoon', 0, 0.5, 0.9),
+    gold: 1 + 0.4 * n('greed') + lv(b, 'tycoon', 0, 0.5, 0.9) + (b.myth === 'midas' ? 1 : 0),
     airJumps: n('hops') + lv(b, 'speedster', 0, 1, 2),
     abilCd: Math.pow(0.8, n('ready')) * lv(b, 'wizard', 1, 0.75, 0.6),
     taken: lv(b, 'bruiser', 1, 0.85, 0.75),        // share of damage that gets through
@@ -180,9 +214,17 @@ export function gunFor(w, b, frenzy) {
     else if (k === 'wide') { if (W.kind === 'proj') G.radius *= 1.35; else if (W.pellets > 1) G.pellets += 2; else dmg *= 1.15; }
     else if (k === 'steady') { if (W.kind === 'proj') G.speed *= 1.3; else { G.spread *= 0.5; G.range *= 1.4; } }
   }
+  const gm = (b.gmods && b.gmods[w]) || [];
+  for (const k of gm) { // tier 2 and 3: this gun's own modifiers (the ones that are not plain numbers are handled by the server, see G.gm)
+    if (k === 'p_fan') { rate *= 1.6; G.spread *= 2.4; }
+    else if (k === 's_double') { G.burst = 2; G.gap = 0.14; }
+    else if (k === 'b_long') G.burst = 5;
+    else if (k === 'r_nuke') { G.radius *= 2; dmg *= 1.8; rate *= 0.67; }
+  }
+  G.gm = gm;
   if (frenzy) { dmg *= 1.4; rate *= 1.4; }
   G.crit = Math.min(RG.cap.crit, G.crit); G.leech = Math.min(RG.cap.leech, G.leech);
-  if (W.kind === 'proj') { G.radius = Math.min(G.radius, 16); G.speed = Math.min(G.speed, 110); } else G.pellets = Math.min(G.pellets, 20);
+  if (W.kind === 'proj') { G.radius = Math.min(G.radius, 26); G.speed = Math.min(G.speed, 110); } else G.pellets = Math.min(G.pellets, 20);
   G.dmg = W.dmg * dmg; G.cd = W.cd / Math.min(RG.cap.rate, rate);
   return G;
 }
@@ -196,6 +238,7 @@ export function abilityFor(k, b) {
 // What a shop offer is: { c: 'gun' | 'wmod' | 'abil' | 'amod' | 'aug' | 'pow', k: key or gun number }
 export function offerInfo(o) {
   if (o.c === 'gun') { const W = WEAPONS[o.k]; return { name: W.silly, icon: W.icon, desc: W.name, tag: 'Gun' }; }
+  if (o.c === 'gmod') { const M = GMODS[o.k], W = WEAPONS[M.gun]; return { name: M.name, icon: M.icon, desc: M.desc, tag: (M.tier === 3 ? '★ LEGENDARY · ' : 'Signature · ') + W.silly, tier: M.tier }; }
   const T = { wmod: [WMODS, 'Gun modifier'], abil: [ABILITIES, 'Ability'], amod: [AMODS, 'Ability modifier'], aug: [AUGMENTS, 'Augment'], pow: [POWERS, 'Power'] }[o.c];
   const I = T[0][o.k];
   return { name: I.name, icon: I.icon, desc: I.desc, tag: T[1] };

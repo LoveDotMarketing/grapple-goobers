@@ -79,7 +79,7 @@ const S = {
   // monster rounds: mode is 'pvp' or 'boss', fx is this round's twist ('bonus' or 'minis')
   dip: 0, mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), spits: new Map(),
   // rogue-like: rg = my build as the server sent it, st = my numbers worked out from it
-  rogue: false, ffa: false, kind: '', rg: null, show: new Map(), status: new Map(), patches: [], portals: [], chillUntil: 0, st: bodyStats(null), shopEnd: 0, shopNext: null, wishX: 0, wishZ: 0, skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
+  rogue: false, ffa: false, kind: '', rg: null, show: new Map(), status: new Map(), patches: [], portals: [], holes: [], chillUntil: 0, st: bodyStats(null), shopEnd: 0, shopNext: null, wishX: 0, wishZ: 0, skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
 };
 const me = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false, grapple: null, grappleT: 0, yaw: 0, pitch: 0,
@@ -117,6 +117,9 @@ RUI.initShop({
   ready: () => send({ t: 'ready' }),
   cls: k => send({ t: 'cls', k }),
   cls2: k => send({ t: 'cls2', k }),
+  banish: (src, i) => send({ t: 'banish', src, i }),
+  dbl: k => send({ t: 'dbl', k }),
+  myth: k => send({ t: 'myth', k }),
   redraw: () => RUI.renderShop(S),
 });
 // the shop countdown ticks even though nothing is being drawn behind it
@@ -349,10 +352,11 @@ function updatePowerFx(dt, t, now) {
       if (sh.souls && Math.random() < dt * (2 + sh.souls * 2.5)) { const a = Math.random() * 6.28; fx.spark(o.x + Math.cos(a) * 0.5, o.y + 0.3 + Math.random() * 1.2, o.z + Math.sin(a) * 0.5, 0, 1.6, 0, 0.8, 0.1 + sh.souls * 0.008, -2, Math.random() < 0.5 ? 0xc65bff : 0xff5fa2); }
     }
     for (const [id, st] of S.status) {
-      if (st.burn < now && st.chill < now) { S.status.delete(id); continue; }
+      if (st.burn < now && st.chill < now && !(st.mark > now)) { S.status.delete(id); continue; }
       const o = posOf(id); if (!o || o.alive === false) continue;
       const h = o.isMob ? o.h : 1.8, w = o.isMob ? o.r : 0.4;
       if (st.burn > now && Math.random() < dt * 26) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + Math.random() * h, o.z + (Math.random() - 0.5) * w * 2, 0, 2.2, 0, 0.45, 0.14, -4, Math.random() < 0.5 ? 0xff8a1f : 0xffd23f);
+      if (st.mark > now && Math.random() < dt * 16) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + h + 0.3, o.z + (Math.random() - 0.5) * w * 2, 0, -1.2, 0, 0.5, 0.11, 0, 0xff2b2b); // Marked: red rain over its head
       if (st.chill > now && Math.random() < dt * 14) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + Math.random() * h, o.z + (Math.random() - 0.5) * w * 2, 0, -0.6, 0, 0.6, 0.1, 1, Math.random() < 0.5 ? 0x9bf6ff : 0xffffff);
     }
     for (let i = S.patches.length - 1; i >= 0; i--) {
@@ -360,6 +364,13 @@ function updatePowerFx(dt, t, now) {
       if (p.until < now) { S.patches.splice(i, 1); continue; }
       if (Math.random() < dt * 9) fx.spark(p.x + (Math.random() - 0.5) * 1.4, p.y + 0.1, p.z + (Math.random() - 0.5) * 1.4, 0, 2.4, 0, 0.5, 0.16, -3, Math.random() < 0.6 ? 0xff5a3c : 0xffd23f);
     }
+  }
+  // black holes: a swirl of dark sparks falling inwards; if it is an enemy's and I am close, it drags me in too
+  for (let i = S.holes.length - 1; i >= 0; i--) {
+    const q = S.holes[i];
+    if (q.until < now || S.phase !== 'playing') { S.holes.splice(i, 1); continue; }
+    for (let k = 0; k < 3; k++) { const a = Math.random() * 6.28, r = 2 + Math.random() * 7; fx.spark(q.x + Math.cos(a) * r, q.y + (Math.random() - 0.5) * 3, q.z + Math.sin(a) * r, -Math.cos(a) * r * 2.2, 0, -Math.sin(a) * r * 2.2, 0.4, 0.13, 0, Math.random() < 0.6 ? 0x2b1b4b : 0xc65bff); }
+    if (me.alive && q.by !== S.id && (S.mode === 'pvp' || S.ffa)) { const dx = q.x - me.x, dz = q.z - me.z, d = Math.hypot(dx, dz); if (d < 11 && d > 0.5) { me.vx += dx / d * 55 * dt; me.vz += dz / d * 55 * dt; } }
   }
   // spawn portals: a dark swirling column with a ring on the ground, so you can see where gremlins are about to come from
   let pi = 0;
@@ -453,7 +464,7 @@ function startRound(m) {
   S.rogue = !!m.rg; S.ffa = !!m.ffa; S.kind = m.kind || '';
   if (!S.rogue) { S.rg = null; S.st = bodyStats(null); }
   UI.setMaxHp(S.st.maxHp); UI.show('rgHud', S.rogue); if (S.rogue) RUI.hudBuild(S);
-  me.abilAt = [0, 0]; me.frenzyUntil = 0; S.status.clear(); S.patches.length = 0; S.portals.length = 0; S.chillUntil = 0;
+  me.abilAt = [0, 0]; me.frenzyUntil = 0; S.status.clear(); S.patches.length = 0; S.portals.length = 0; S.holes.length = 0; S.chillUntil = 0;
   loadMap(m.map);
   for (const p of S.pickups) { scene.remove(p.g); p.dispose(); }
   S.pickups = m.pickups.map(a => { const p = makePickup({ k: a[0], t: a[1], x: a[2], y: a[3], z: a[4], on: !!a[5] }); scene.add(p.g); return p; });
@@ -615,6 +626,7 @@ const H = {
     const A = ABILITIES[m.k], v = m.id === S.id ? 1 : volAt(o.x, o.y, o.z);
     sfx.abil(v);
     fx.burst(o.x, o.y + 1, o.z, m.k === 'wave' ? 40 : 18, m.k === 'snack' ? [0xff8fab, 0xffffff] : m.k === 'bubble' || m.k === 'second' ? [0x9bf6ff, 0xffffff] : m.k === 'frenzy' ? [0xff5a3c, 0xffd23f] : CONFETTI, 7, 0.8, 0.14);
+    if (m.k === 'phoenix') { fx.burst(o.x, o.y + 1, o.z, 80, [0xff5a3c, 0xffd23f, 0xffffff], 12, 1.4, 0.15); if (m.id === S.id) UI.announce('🐦‍🔥 PHOENIX!', 'You rise again', 2200); else UI.addFeed(`${esc(nameOf(m.id))} rose again as a 🐦‍🔥 Phoenix!`); return; }
     if (m.id === S.id && m.k === 'second') UI.announce('', '🪽 Second Wind! Run!', 1800);
     else if (m.id !== S.id && A && volAt(o.x, o.y, o.z) > 0.25) UI.addFeed(`${esc(nameOf(m.id))} used ${A.icon} ${esc(A.name)}`);
   },
@@ -643,10 +655,15 @@ const H = {
     if (me.alive && m.c === 4) { const d = Math.hypot(me.x - m.x, me.y - m.y, me.z - m.z); if (d < m.r * 2) S.shake = Math.min(1, S.shake + 0.6); }
   },
   status(m) { // someone is on fire or chilled for a while
-    const st = S.status.get(m.id) || { burn: 0, chill: 0 }; st[m.k] = performance.now() + m.ms; S.status.set(m.id, st);
+    const st = S.status.get(m.id) || { burn: 0, chill: 0, mark: 0 }; st[m.k] = performance.now() + m.ms; S.status.set(m.id, st);
+    if (m.id === S.id && m.k === 'mark') { UI.announce('', '🎯 You are marked: you take more damage!', 1200); return; }
     if (m.id === S.id) { if (m.k === 'chill') { S.chillUntil = st.chill; UI.announce('', '❄️ Brain freeze! You are slowed', 1200); } else UI.announce('', '🔥 You are on fire!', 1200); }
   },
   patch(m) { if (S.patches.length < 160) S.patches.push({ x: m.x, y: m.y, z: m.z, until: performance.now() + m.ms }); },
+  vortex(m) { // a Black Hole grenade: drags enemies in, then goes off
+    S.holes.push({ x: m.x, y: m.y, z: m.z, until: performance.now() + m.ms, by: m.by });
+    sfx.portal(Math.max(0.1, volAt(m.x, m.y, m.z)));
+  },
   portal(m) { // a gremlin is about to step out here
     if (S.portals.length < 80) S.portals.push({ x: m.x, y: m.y, z: m.z, at: performance.now(), until: performance.now() + m.ms, big: m.big });
     const v = volAt(m.x, m.y, m.z); if (v > 0.08) sfx.portal(v * (m.big ? 1 : 0.5));
@@ -750,7 +767,7 @@ const H = {
     if (m.k === 'l' && m.id) { // somebody grabbed a B-O-N-K letter
       if (m.id !== S.id) { UI.addFeed(`<b>${esc(nameOf(m.id))}</b> grabbed the letter ${'BONK'[m.l]}${m.done ? ' and spelled B-O-N-K!' : ''}`); return; }
       sfx.boost();
-      if (m.done) { sfx.win(); UI.announce('B-O-N-K!', m.now ? 'Your class just got its bonus!' : '🎓 You earned a bonus class choice. It is waiting in the next shop', 4200); fx.burst(me.x, me.y + 1, me.z, 90, CONFETTI, 12, 1.6, 0.14); }
+      if (m.done) { sfx.win(); UI.announce('B-O-N-K!', m.now ? 'Your reward has been applied!' : ['🎓 You earned a bonus class choice. It is waiting in the next shop', '✖️2 You can DOUBLE one of your powers in the next shop!', '🌟 You earned a MYTHIC power! Choose it in the next shop'][m.done - 1], 4500); fx.burst(me.x, me.y + 1, me.z, 90, CONFETTI, 12, 1.6, 0.14); }
       else UI.announce('', m.had ? `You already had ${'BONK'[m.l]}: 🪙 +${RG.letterGold} gold instead` : `You got the letter ${'BONK'[m.l]}!`, 2000);
       return;
     }

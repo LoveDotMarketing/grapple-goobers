@@ -45,8 +45,8 @@ function setChill(G, api, e, t, ms, now) {
 
 // How much harder this Goober's GUNS hit right now (Momentum, Last Laugh, Soul Jar, Dragon Hoard).
 export function gunMul(e) {
-  const b = e.rg; if (!b || (!b.pows.length && !b.cls)) return 1;
-  let m = 1, n;
+  const b = e.rg; if (!b) return 1;
+  let m = b.myth === 'twin' ? 2 : 1, n; // Double Trouble (mythic)
   if ((n = lvl(e, 'momentum'))) m *= 1 + Math.min(1, (e.spd || 0) / 22) * (0.5 + 0.25 * (n - 1)) * lv(b, 'speedster', 1, 2, 3);
   if ((n = lvl(e, 'berserk'))) m *= 1 + (1 - Math.max(0, Math.min(1, e.hp / bodyStats(b).maxHp))) * (0.6 + 0.3 * (n - 1));
   if (lvl(e, 'soul')) m *= 1 + 0.05 * (e.souls || 0);
@@ -59,9 +59,24 @@ export const showOf = e => e.rg ? [e.id, lvl(e, 'orbit'), lvl(e, 'static') ? r1(
 export const showMsg = G => ({ t: 'show', l: [...G.ents.values()].map(showOf) });
 
 // e hit t with a gun for amt. Returns extra damage to add to this hit (Lucky Seven).
-export function onHit(G, api, e, t, amt, now) {
-  const b = e.rg; if (!b || (!b.pows.length && !b.cls)) return 0;
+export function onHit(G, api, e, t, amt, now, w) {
+  const b = e.rg; if (!b) return 0;
   let extra = 0, n;
+  // this gun's own tier 2 and tier 3 modifiers
+  const gm = (b.gmods && b.gmods[w]) || [];
+  if (gm.length) {
+    if (gm.includes('p_mark')) { if (!(t.markUntil > now + 1500)) api.cast({ t: 'status', id: t.id, k: 'mark', ms: 3000 }); t.markUntil = now + 3000; }
+    if (gm.includes('p_golden')) { const giant = t.mob && t.horde === undefined && !t.mini; if (giant) extra += amt * 2; else if (t.hp - amt < (t.maxHp || bodyStats(t.rg).maxHp) * 0.4) { extra += t.hp; api.cast({ t: 'pboom', x: r1(t.x), y: r1(mid(t)), z: r1(t.z), r: 2, c: 2 }); } }
+    if (gm.includes('s_fire')) setBurn(G, api, e, t, 10 * bodyStats(b).dmg, now);
+    if (gm.includes('b_chill')) setChill(G, api, e, t, 2500, now);
+    if (gm.includes('s_storm') && now - (t.shardAt || 0) > 200) { t.shardAt = now; const x = t.x, y = mid(t), z = t.z; (G.later = G.later || []).push({ at: now + 60, run: () => blast(G, api, e, x, y, z, 3.6, 38 * bodyStats(b).dmg, Date.now(), 4) }); }
+    if (gm.includes('b_laser') && now - (e.arcAt || 0) > 90) {
+      e.arcAt = now;
+      const near = foesNear(G, e, t.x, mid(t), t.z, 10).filter(o => o !== t).sort((p, q) => Math.hypot(p.x - t.x, p.z - t.z) - Math.hypot(q.x - t.x, q.z - t.z)).slice(0, 3);
+      if (near.length) { api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t)), r1(t.z)], ...near.map(o => [r1(o.x), r1(mid(o)), r1(o.z)])] }); for (const o of near) pdmg(G, api, e, o, 22 * bodyStats(b).dmg, now); }
+    }
+  }
+  if (!b.pows.length && !b.cls) return extra;
   if ((n = lvl(e, 'burn'))) { if (powCount(b, 'burn') || Math.random() < 0.35) setBurn(G, api, e, t, (8 + 6 * (n - 1)) * mul(e, 'burn'), now); }
   if ((n = lvl(e, 'frost'))) setChill(G, api, e, t, (2500 + 1000 * (n - 1)) * dur(e), now);
   if ((n = lvl(e, 'chain')) && Math.random() < 0.25 && now - (e.chainAt || 0) > 150) {
@@ -82,6 +97,8 @@ export function onHit(G, api, e, t, amt, now) {
 export function onBonk(G, api, e, t, now) {
   const b = e.rg; if (!b) return;
   let n;
+  if (b.myth === 'midas') api.heal(e, 10);
+  if (b.myth === 'ghost') e.safeUntil = Math.max(e.safeUntil || 0, now + 1500);
   const rh = lv(b, 'reaper', 0, 15, 25); if (rh) api.heal(e, rh);
   if (lvl(e, 'soul') && (e.souls || 0) < soulCap(e)) { e.souls = (e.souls || 0) + 1; G.showDirty = true; }
   if (t.burnUntil > now && t.burnBy === e.id) for (const o of foesNear(G, e, t.x, mid(t), t.z, 5)) if (o !== t) setBurn(G, api, e, o, t.burnDps, now); // fire spreads
@@ -130,7 +147,13 @@ export function tick(G, api, dt, now) {
   const slow = now - (G.powAt || 0) >= 100; // the area effects are checked ten times a second
   if (slow) G.powAt = now;
   for (const e of G.ents.values()) {
-    if (!e.alive || !e.rg || (!e.rg.pows.length && !e.rg.cls)) continue;
+    if (!e.alive || !e.rg) continue;
+    if (e.rg.myth === 'storm' && now - (e.stormAt || 0) > 4000) { // Storm Caller (mythic): lightning from the sky on the three nearest enemies
+      e.stormAt = now;
+      const near = foesNear(G, e, e.x, e.y + 1, e.z, 25).sort((p, q) => Math.hypot(p.x - e.x, p.z - e.z) - Math.hypot(q.x - e.x, q.z - e.z)).slice(0, 3);
+      for (const o of near) { api.cast({ t: 'zap', p: [[r1(o.x), r1(o.y + 26), r1(o.z)], [r1(o.x), r1(mid(o)), r1(o.z)]] }); pdmg(G, api, e, o, 45 * bodyStats(e.rg).dmg, now); }
+    }
+    if (!e.rg.pows.length && !e.rg.cls) continue;
     if (e.bot) track(G, api, e, now);
     let n;
     if (slow && (n = lvl(e, 'static'))) {
@@ -155,6 +178,19 @@ export function tick(G, api, dt, now) {
       api.cast({ t: 'patch', x: r1(e.x), y: r1(y), z: r1(e.z), ms: Math.round(life) });
     }
   }
+  // Black Hole grenades: drag enemies towards the middle, then go off
+  if (G.holes && G.holes.length) {
+    for (const h of G.holes) {
+      const by = G.ents.get(h.by); if (!by) { h.until = 0; continue; }
+      for (const t of foesNear(G, by, h.x, h.y, h.z, 11)) {
+        if (!t.mob && !t.bot) continue; // people are pulled by their own browser (see the 'vortex' message)
+        const dx = h.x - t.x, dz = h.z - t.z, d = Math.hypot(dx, dz);
+        if (d > 0.6 && !(t.mob && t.horde === undefined && !t.mini)) { const st = Math.min(d, 7 * dt); t.x += dx / d * st; t.z += dz / d * st; if (t.bot) { t.vx = dx / d * 7; t.vz = dz / d * 7; } }
+      }
+      if (now >= h.until) blast(G, api, by, h.x, h.y, h.z, 8.5, h.dmg, now, 3);
+    }
+    G.holes = G.holes.filter(h => now < h.until);
+  }
   if (slow && G.patches && G.patches.length) {
     G.patches = G.patches.filter(p => p.until > now);
     for (const p of G.patches) {
@@ -164,4 +200,21 @@ export function tick(G, api, dt, now) {
   }
   if (G.showDirty && now - (G.showAt || 0) > 300) { G.showDirty = false; G.showAt = now; api.cast(showMsg(G)); }
 }
-export function resetRound(G) { G.patches = []; G.later = []; for (const e of G.ents.values()) { e.souls = 0; e.burnUntil = 0; e.chillUntil = 0; e.hitN = 0; e.slowK = 1; } G.showDirty = true; }
+// what a rocket or grenade with special modifiers does when it goes off. Returns true if the normal explosion should be skipped.
+export function onBlast(G, api, p, now) {
+  const gm = p.gm || [], e = G.ents.get(p.by);
+  if (!gm.length || !e || !e.rg) return false;
+  if (gm.includes('g_napalm')) for (let i = 0; i < 5; i++) {
+    const a = i * 1.26, r = i ? 2.2 : 0, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r, y = Math.max(G.world.groundH(x, z), p.y - 1.2);
+    (G.patches = G.patches || []).push({ x, y, z, until: now + 4500, by: e.id, dps: 14 * bodyStats(e.rg).dmg });
+    api.cast({ t: 'patch', x: r1(x), y: r1(y), z: r1(z), ms: 4500 });
+  }
+  if (gm.includes('g_hole')) { // no bang yet: open a black hole here
+    (G.holes = G.holes || []).push({ x: p.x, y: p.y + 0.8, z: p.z, until: now + 2000, by: e.id, dmg: (p.dmg || 130) * 1.2 });
+    api.cast({ t: 'vortex', x: r1(p.x), y: r1(p.y + 0.8), z: r1(p.z), ms: 2000, by: e.id });
+    return true;
+  }
+  return false;
+}
+export function publicBlast(G, api, e, x, y, z, R, dmg, now, c) { blast(G, api, e, x, y, z, R, dmg, now, c); }
+export function resetRound(G) { G.patches = []; G.later = []; G.holes = []; for (const e of G.ents.values()) { e.souls = 0; e.burnUntil = 0; e.chillUntil = 0; e.hitN = 0; e.slowK = 1; } G.showDirty = true; }

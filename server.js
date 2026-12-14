@@ -12,7 +12,7 @@ import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from 
 import { NavGrid, initBot, updateBot, botHurt, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
-import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, BONK, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
+import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, GMODS, MYTHICS, BONK, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
 import * as Powers from './server/powers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +26,17 @@ const MAX_SOCKETS = 400;
 const BOSS_EVERY = Number(process.env.BOSS_EVERY) || 3; // a monster round every this many rounds
 const TEST_FX = process.env.TEST_FX || null;
 const TEST_RG_ROUND = Number(process.env.TEST_RG_ROUND) || 1; // for testing: start a rogue-like match at this round
+// more switches for testing a rogue-like match (they do nothing unless set on the server): starting guns, gold, tier 2/3 gun modifiers, faster letters
+function testBuild(e) {
+  const E = process.env, b = e.rg;
+  b.pows.push(...TEST_RG_POWS.filter(k => POWERS[k]));
+  if (CLASSES[E.TEST_RG_CLS]) b.cls = E.TEST_RG_CLS;
+  if (E.TEST_RG_INV) e.inv = Number(E.TEST_RG_INV) | 1;
+  if (E.TEST_RG_GOLD) b.gold = Number(E.TEST_RG_GOLD);
+  for (const k of (E.TEST_RG_GMODS || '').split(',')) if (GMODS[k]) (b.gmods[GMODS[k].gun] = b.gmods[GMODS[k].gun] || []).push(k);
+  if (MYTHICS[E.TEST_RG_MYTH]) b.myth = E.TEST_RG_MYTH;
+}
+if (process.env.TEST_LETTER_MS) { RG.letterEvery = Number(process.env.TEST_LETTER_MS); RG.letterFirst = 500; }
 const TEST_RG_POWS = (process.env.TEST_RG_POWS || '').split(',').filter(Boolean); // for testing: human players start with these powers           // for testing: give round 1 a twist ('bonus' or 'minis')
 const BREAK_REACH = 2.3;                               // an explosion breaks things this close to it (metres)
 fs.mkdirSync(MAPS, { recursive: true });
@@ -248,7 +259,7 @@ function startMatch() {
   syncBots();
   G.round = 0; G.roundGun = -1; G.pendingFx = null;
   if (G.rogue) { // everyone starts with just the Pew Pew and some pocket money, then goes shopping
-    for (const e of G.ents.values()) { e.rg = newBuild(); e.inv = 1; e.cur = 0; if (!e.bot) { e.rg.pows.push(...TEST_RG_POWS.filter(k => POWERS[k])); if (CLASSES[process.env.TEST_RG_CLS]) e.rg.cls = process.env.TEST_RG_CLS; } }
+    for (const e of G.ents.values()) { e.rg = newBuild(); e.inv = 1; e.cur = 0; if (!e.bot) testBuild(e); }
     G.round = TEST_RG_ROUND - 1;
     cast(roster());
     toShop();
@@ -319,6 +330,7 @@ function nextRound() {
       if (!e.rg) continue;
       if (!e.rg.cls && G.round >= RG.classRound) e.rg.cls = keys[rand(keys.length)];
       while (e.rg.cls && e.rg.pend > 0) autoClass(e); // class choices nobody made: power up first, then a random extra class
+      autoBonk(e);
       e.rg.need = e.rg.need2 = false; e.hp = bodyStats(e.rg).maxHp;
     }
     Powers.resetRound(G);
@@ -407,13 +419,19 @@ function damage(e, byId, amt, w) {
   if (now < e.safeUntil) return;
   const k0 = G.ents.get(byId);
   if (e.rg) amt *= bodyStats(e.rg).taken; // Bruisers shrug some of it off
-  if (k0 && k0 !== e && k0.rg && w >= 0) { amt *= Powers.gunMul(k0); amt += Powers.onHit(G, mobApi, k0, e, amt, now); } // rogue-like powers that ride on gun hits
+  if (e.markUntil > now) amt *= 1.25;     // Marked (a Pew Pew modifier)
+  if (k0 && k0 !== e && k0.rg && w >= 0) { amt *= Powers.gunMul(k0); amt += Powers.onHit(G, mobApi, k0, e, amt, now, w); } // rogue-like powers that ride on gun hits
   amt = Math.round(amt);
   if (!(amt > 0) || !e.alive) return;
   e.hp -= amt; e.hurtAt = now;
   if (e.bot) botHurt(e, k0 || G.mobs.find(o => o.id === byId), now); // a bot notices what hurt it
   if (e.rg) {
     if (w === -2 && augCount(e.rg, 'thorns')) { const mob = G.mobs.find(o => o.id === byId); if (mob) hurtMob(G, mob, e.id, 20 * augCount(e.rg, 'thorns'), -5, mobApi); } // Spiky
+    if (e.hp <= 0 && e.rg.myth === 'phoenix' && now >= (e.phoenixAt || 0)) { // Phoenix (mythic): up again at full health in a burst of fire
+      e.phoenixAt = now + 45000; e.hp = bodyStats(e.rg).maxHp; e.safeUntil = now + 1500; e.burnUntil = 0;
+      cast({ t: 'abil', id: e.id, k: 'phoenix' });
+      Powers.publicBlast(G, mobApi, e, e.x, e.y + 0.9, e.z, 7, 90, now, 4);
+    }
     if (e.hp <= 0 && e.usedSecond < augCount(e.rg, 'second')) { e.usedSecond++; e.hp = 1; e.safeUntil = now + 2000; cast({ t: 'abil', id: e.id, k: 'second' }); } // Second Wind
   }
   if (k0 && k0 !== e && k0.rg) onDealt(k0, amt, w);
@@ -435,12 +453,20 @@ function damage(e, byId, amt, w) {
 function spawnProj(owner, w, o, d, E) {
   const W = E || WEAPONS[w];
   const p = { id: G.nextProj++, by: owner.id, w, x: o[0], y: o[1], z: o[2], vx: d[0] * W.speed, vy: d[1] * W.speed + (W.grav ? 3 : 0), vz: d[2] * W.speed, t: 0, grav: W.grav || 0, fuse: W.fuse, rest: false };
-  if (E) { p.dmg = E.dmg; p.radius = E.radius; p.crit = E.crit; p.leech = E.leech; p.hunter = Math.pow(1.4, augCount(owner.rg, 'hunter')); }
+  if (E) { p.dmg = E.dmg; p.radius = E.radius; p.crit = E.crit; p.leech = E.leech; p.gm = E.gm || []; p.impact = p.gm.includes('g_impact'); p.noSelf = p.gm.includes('r_jet'); p.hunter = Math.pow(1.4, augCount(owner.rg, 'hunter')); }
   G.projs.push(p);
   cast({ t: 'proj', id: p.id, by: p.by, w, o: [r2(p.x), r2(p.y), r2(p.z)], v: [r2(p.vx), r2(p.vy), r2(p.vz)] });
 }
 
 function explode(p) {
+  if (p.gm && p.gm.length) {
+    const owner0 = G.ents.get(p.by);
+    if (Powers.onBlast(G, mobApi, p, Date.now())) { cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: 0.6 }); return; } // a black hole opens instead of a bang
+    if (p.gm.includes('r_cluster') && owner0) for (let i = 0; i < 3; i++) { // three bomblets hop out
+      const a = Math.random() * 6.28;
+      spawnProj(owner0, 3, [p.x, p.y + 0.4, p.z], [Math.cos(a) * 0.7, 0.7, Math.sin(a) * 0.7], { ...WEAPONS[3], dmg: 45, radius: 4.2, speed: 9, fuse: 0.6 + Math.random() * 0.4, crit: 0, leech: 0 });
+    }
+  }
   const W0 = WEAPONS[p.w], lucky = p.crit && Math.random() < p.crit ? 2 : 1;
   const W = { radius: p.radius || W0.radius, dmg: (p.dmg || W0.dmg) * lucky };
   cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: r2(W.radius) });
@@ -477,7 +503,7 @@ function stepProjs(dt) {
     p.t += dt;
     const px = p.x, py = p.y, pz = p.z;
     const hit = stepProjectile(G.world, p, dt);
-    let boom = p.t >= p.fuse || (hit && !p.grav);
+    let boom = p.t >= p.fuse || (hit && (!p.grav || p.impact)); // rockets go off on touch; so do grenades with an Impact Fuse
     const dx = p.x - px, dy = p.y - py, dz = p.z - pz, len = Math.hypot(dx, dy, dz);
     if (len > 1e-6) {
       let bt = len + 1e-6, found = false;
@@ -541,7 +567,7 @@ const mobApi = {
   explode: p => explode(p),
   heal: (e, amt) => heal(e, amt),
   // rogue-like: a gun hit on a monster goes through the attacker's powers first (returns the damage to do)
-  preHit(by, m, amt) { return by.rg ? amt * Powers.gunMul(by) + Powers.onHit(G, mobApi, by, m, amt, Date.now()) : amt; },
+  preHit(by, m, amt, w) { return by.rg ? amt * Powers.gunMul(by) + Powers.onHit(G, mobApi, by, m, amt, Date.now(), w) : amt; },
   onMobBonk(by, m) { if (by.rg) Powers.onBonk(G, mobApi, by, m, Date.now()); },
   onBossDead(m, by) { // a moment to celebrate, then the round ends (in the rogue-like final the fight goes on)
     if (G.ffa) { if (by) award(by, RG.bossKill.score, RG.bossKill.gold); if (!G.mobs.some(o => o.alive && !o.mini && o.horde === undefined)) G.bossRes = 'won'; return; } // every giant must fall
@@ -574,7 +600,7 @@ function onDealt(e, amt, w) {
   const L = gunFor(w, e.rg, false).leech;
   if (L) { e.leechAcc = (e.leechAcc || 0) + amt * L; if (e.leechAcc >= 1) { const n = Math.floor(e.leechAcc); e.leechAcc -= n; heal(e, n); } }
 }
-const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, pows: e.rg.pows, cls: e.rg.cls, xcls: e.rg.xcls, clsUp: e.rg.clsUp, letters: e.rg.letters, bonk: e.rg.bonk, pend: e.rg.pend }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
+const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, gmods: e.rg.gmods, banish: e.rg.banish, banned: e.rg.banned, bonkN: e.rg.bonkN, pendDouble: e.rg.pendDouble, pendMyth: e.rg.pendMyth, myth: e.rg.myth, pows: e.rg.pows, cls: e.rg.cls, xcls: e.rg.xcls, clsUp: e.rg.clsUp, letters: e.rg.letters, bonk: e.rg.bonk, pend: e.rg.pend }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
 const sendRg = e => { e.rgDirty = false; if (e.ws) send(e.ws, rgMsg(e)); };
 
 // Everything this Goober could be offered right now: guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
@@ -582,11 +608,15 @@ function offerPool(e) {
   const b = e.rg, pool = [];
   // (guns are not sold or given as free picks: they are found on the map)
   for (const k in WMODS) pool.push({ c: 'wmod', k, wt: 1 });
+  // tier 2 and 3 gun modifiers: only for guns you own, each only once. Tier 2 gets likelier with every thing you have banished;
+  // tier 3 cannot turn up before round 3 and gets likelier each round after that.
+  const next = G.round + 1, t2 = RG.tier2 * (1 + RG.tier2PerBan * b.banned.length), t3 = next < RG.tier3From ? 0 : RG.tier3PerRound * (next - RG.tier3From + 1) * (1 + 0.1 * b.banned.length);
+  for (const k in GMODS) { const M = GMODS[k]; if (!(e.inv & (1 << M.gun)) || ((b.gmods[M.gun] || []).includes(k))) continue; const wt = M.tier === 3 ? t3 : t2; if (wt > 0) pool.push({ c: 'gmod', k, wt }); }
   for (const k in ABILITIES) if (!b.abil.includes(k)) pool.push({ c: 'abil', k, wt: b.abil.includes(null) ? 1.3 : 0.6 });
   if (b.abil.some(a => a)) for (const k in AMODS) pool.push({ c: 'amod', k, wt: 1.2 });
   for (const k in AUGMENTS) pool.push({ c: 'aug', k, wt: b.augs.includes(k) ? 0.6 : 0.9 }); // one you already have can turn up again: it stacks
   for (const k in POWERS) pool.push({ c: 'pow', k, wt: b.pows.includes(k) ? 1 : 0.8 });
-  return pool;
+  return pool.filter(o => !b.banned.includes(o.c + ':' + o.k)); // never anything this Goober has banished
 }
 // n different things from the pool, skipping anything in `not`
 function drawOffers(e, n, not = []) {
@@ -617,6 +647,7 @@ function grant(e, o, to) {
     addMod(b.amods[to] || (b.amods[to] = []), o.k, RG.modsPerAbility);
   } else if (o.c === 'aug') b.augs.push(o.k); // augments stack
   else if (o.c === 'pow') b.pows.push(o.k);    // so do powers
+  else if (o.c === 'gmod') { const M = GMODS[o.k]; if (!M || !(e.inv & (1 << M.gun))) return false; const l = b.gmods[M.gun] || (b.gmods[M.gun] = []); if (l.includes(o.k)) return false; l.push(o.k); }
   else return false;
   return true;
 }
@@ -644,10 +675,21 @@ function autoClass(e, coin) {
   if (!b.clsUp && (!coin || Math.random() < 0.5 || !free.length)) b.clsUp = true;
   else if (free.length) b.xcls.push(free[rand(free.length)]);
 }
+// B-O-N-K rewards 2 and 3 that are still waiting, settled without asking: double the power you have most of, take a random mythic.
+function autoBonk(e) {
+  const b = e.rg;
+  while (b.pendDouble > 0) {
+    b.pendDouble--;
+    const counts = {}; for (const k of b.pows) counts[k] = (counts[k] || 0) + 1;
+    const top = Object.keys(counts).sort((x, y) => counts[y] - counts[x])[0];
+    if (top) for (let i = 0; i < counts[top]; i++) b.pows.push(top); else b.gold += 150; // no powers to double: gold instead
+  }
+  if (b.pendMyth) { if (!b.myth) b.myth = b.pendMyth[rand(b.pendMyth.length)]; b.pendMyth = null; }
+}
 // bots go shopping too: guns, gun modifiers and augments (they do not use abilities)
 function botShop(e) {
   for (let n = 0; n < 3; n++) {
-    const picks = e.rg.offers.map((o, i) => [o, i]).filter(([o]) => !o.sold && ['gun', 'wmod', 'aug', 'pow'].includes(o.c) && priceOf(o, e.rg) <= e.rg.gold);
+    const picks = e.rg.offers.map((o, i) => [o, i]).filter(([o]) => !o.sold && ['gun', 'wmod', 'gmod', 'aug', 'pow'].includes(o.c) && priceOf(o, e.rg) <= e.rg.gold);
     if (!picks.length) return;
     const [o, i] = picks[rand(picks.length)], guns = [];
     for (let w = 0; w < GUN_COUNT; w++) if (e.inv & (1 << w)) guns.push(w);
@@ -657,14 +699,14 @@ function botShop(e) {
 function botDraft(e) { // bots take a free pick they can use (they have no abilities)
   const guns = [];
   for (let w = 0; w < GUN_COUNT; w++) if (e.inv & (1 << w)) guns.push(w);
-  for (let i = 0; i < e.rg.draft.length; i++) { const o = e.rg.draft[i]; if (['gun', 'wmod', 'aug', 'pow'].includes(o.c) && takeDraft(e, i, o.c === 'wmod' ? guns[rand(guns.length)] : undefined)) return; }
+  for (let i = 0; i < e.rg.draft.length; i++) { const o = e.rg.draft[i]; if (['gun', 'wmod', 'gmod', 'aug', 'pow'].includes(o.c) && takeDraft(e, i, o.c === 'wmod' ? guns[rand(guns.length)] : undefined)) return; }
 }
 function toShop() {
   G.phase = 'shop'; G.phaseUntil = Date.now() + RG.shopMs;
   for (const e of G.ents.values()) {
     if (!e.rg) e.rg = newBuild();
     e.alive = false; e.ready = false; e.rg.draft = null; rollOffers(e); rollDraft(e);
-    if (G.round > 0) e.rg.rerolls += RG.roundRerolls + lv(e.rg, 'tycoon', 0, 1, 2);
+    if (G.round > 0) { e.rg.rerolls += RG.roundRerolls + lv(e.rg, 'tycoon', 0, 1, 2); e.rg.banish++; } // from round 2 on: one banish to use each shop
     e.rg.need = !e.rg.cls && G.round + 1 >= RG.classRound; // time to choose a class
     if (e.rg.cls && !e.rg.r6 && G.round + 1 >= RG.class2Round) { e.rg.r6 = true; e.rg.pend++; } // round 6: one more class choice
     e.rg.need2 = !!e.rg.cls && e.rg.pend > 0; // power up your class (once only), or add another class
@@ -672,7 +714,7 @@ function toShop() {
       const keys = Object.keys(CLASSES);
       if (e.rg.need) { e.rg.cls = keys[rand(keys.length)]; e.rg.need = false; }
       while (e.rg.cls && e.rg.pend > 0) autoClass(e, true);
-      e.rg.need2 = false;
+      e.rg.need2 = false; autoBonk(e);
       botDraft(e); botShop(e);
     }
   }
@@ -719,12 +761,15 @@ function doPickups(now) {
         const bit = 1 << p.t, had = !!(e.rg.letters & bit);
         if (had || e.rg.bonk) e.rg.gold += RG.letterGold; else e.rg.letters |= bit;
         let done = false;
-        if (e.rg.letters === 15 && !e.rg.bonk) { // all four: one bonus class choice, once only
-          e.rg.bonk = true; e.rg.pend++; done = true;
-          if (e.bot || G.round >= G.rounds) { if (e.rg.cls) autoClass(e, e.bot); e.hp = Math.min(e.hp + 20, bodyStats(e.rg).maxHp); G.showDirty = true; } // no shop left (or a bot): it happens right away
+        if (e.rg.letters === 15 && !e.rg.bonk) { // all four! The letters start over, and each time the prize is better:
+          const b = e.rg; b.letters = 0; b.bonkN++; done = b.bonkN;
+          if (b.bonkN === 1) b.pend++;                 // 1st: a bonus class choice
+          else if (b.bonkN === 2) b.pendDouble++;       // 2nd: double the stacks of one of your powers
+          else { b.pendMyth = shuffle(Object.keys(MYTHICS)).slice(0, 3); b.bonk = true; } // 3rd and last: a mythic power (pick 1 of 3)
+          if (e.bot || G.round >= G.rounds) { if (b.cls && b.pend > 0) autoClass(e, e.bot); autoBonk(e); e.hp = Math.min(e.hp + 20, bodyStats(b).maxHp); G.showDirty = true; } // no shop left (or a bot): it happens right away
         }
         p.on = false;
-        cast({ t: 'pick', i, id: e.id, k: 'l', l: p.t, had, got: e.rg.letters, done, now: done && (e.bot || G.round >= G.rounds) });
+        cast({ t: 'pick', i, id: e.id, k: 'l', l: p.t, had, got: e.rg.letters, done, now: !!done && (e.bot || G.round >= G.rounds) });
         sendRg(e);
       } else if (p.k === 's') { // a permanent little bonus (rogue-like)
         if (!e.rg) continue;
@@ -963,10 +1008,26 @@ function onMessage(ws, m) {
       useAbility(e, m.s, d, now);
       break;
     }
-    case 'buy': case 'draft': case 'reroll': case 'ready': case 'cls': case 'cls2': { // rogue-like shop
+    case 'buy': case 'draft': case 'reroll': case 'ready': case 'cls': case 'cls2': case 'banish': case 'dbl': case 'myth': { // rogue-like shop
       if (!e.rg || G.phase !== 'shop') return;
       if (m.t === 'buy') { if (buy(e, m.i, m.to)) cast(scores()); }
       else if (m.t === 'draft') takeDraft(e, m.i, m.to);
+      else if (m.t === 'banish') { // never show me this again this match (uses a banish token); a new offer takes its place
+        const list = m.src === 'draft' ? e.rg.draft : e.rg.offers, o = list && list[m.i];
+        if (!o || o.sold || e.rg.banish < 1 || (m.src === 'draft' && list.some(d => d.sold))) return;
+        e.rg.banish--; e.rg.banned.push(o.c + ':' + o.k);
+        const fresh = drawOffers(e, 1, [...(e.rg.offers || []), ...(e.rg.draft || [])])[0];
+        if (fresh) list[m.i] = fresh; else list.splice(m.i, 1);
+      }
+      else if (m.t === 'dbl') { // B-O-N-K reward 2: double the stacks of one power you have
+        const n = e.rg.pows.filter(k => k === m.k).length;
+        if (e.rg.pendDouble < 1 || !n) return;
+        e.rg.pendDouble--; for (let i = 0; i < n; i++) e.rg.pows.push(m.k);
+      }
+      else if (m.t === 'myth') { // B-O-N-K reward 3: take one of the mythic powers on offer
+        if (!e.rg.pendMyth || !e.rg.pendMyth.includes(m.k) || e.rg.myth) return;
+        e.rg.myth = m.k; e.rg.pendMyth = null;
+      }
       else if (m.t === 'cls2') { // round 6: 'up' powers up your class, a class name adds it as a second class
         if (!e.rg.need2 || e.rg.pend < 1) return;
         if (m.k === 'up') { if (e.rg.clsUp) return; e.rg.clsUp = true; } // a class can only be powered up once

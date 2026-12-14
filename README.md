@@ -81,11 +81,18 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
   Everything earned in it counts twice. The shop before it tells you it is coming.
 - **You start with only the Pew Pew** and keep every gun you find, through bonks and rounds.
 - **A free pick** before every round: choose one of three things, for nothing.
+- **Banish** (🚫): from round 2 you get one banish each shop. Click the 🚫 on a card and that item never comes up for you
+  again this match (other players are not affected); a new offer takes its place. Unused banishes carry over.
 - **Re-rolls** (🎲) swap the free picks or the shop offers for new ones. You start with one, get one more each round,
   and can find more as glowing 🎲 icons on the map. With none left, new shop offers cost 25 gold.
 - **The shop** opens for 45 seconds before every round (press "I am ready" to skip the wait when everyone is done).
   It offers six things, different for each Goober, and new offers cost 25 gold. Guns are not sold: find them on the map.
   - **Gun modifiers** (55): go on one gun, three different ones per gun, and the same one again stacks. Rapid Fire, Heavy Rounds, Lucky Shots, Leech, Big Bang, Steady Aim.
+  - **Signature gun modifiers** (75, tier 2): each belongs to one gun and only turns up if you own that gun. Rarer than the
+    plain ones, and likelier for every item you have banished. Fan the Hammer, Marked (Pew Pew); Double Barrel, Dragon's Breath
+    (Ka-Blammo); Cluster Rocket, Rocket Jumper (Big Whoosh); Impact Fuse, Napalm (Bloop Tube); Five-Round Burst, Cryo Rounds (Rat-a-Tat).
+  - **Legendary gun modifiers** (130, tier 3): one outrageous one per gun, from round 3 and likelier every round after.
+    Golden Gun, Shrapnel Storm, Mini Nuke, Black Hole, Lightning Rifle.
   - **Abilities** (70): two slots, **Q** and **E**. Zoom Dash, Blink, Mega Leap, Snack Break, Bubble, Bonk Wave, Frenzy, Big Bomb.
     Buying one for a full slot replaces what was there.
   - **Ability modifiers** (45): go on one ability, three different ones per ability, and the same one again stacks. Quick, Mighty, Soothing.
@@ -101,8 +108,14 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
   everyone gets another class choice: power up the class they have (this can only ever be done once), or add another class
   at normal strength (no choice = power up).
 - **B-O-N-K letters:** every 20 seconds or so a big golden letter appears somewhere high up, under a rainbow beam. A letter
-  nobody fetches hops to a new spot every 30 seconds (two letters at most are out at once). Collect B, O, N and K (they carry over between rounds) for one bonus class choice in the next shop. The
-  reward is given once; after that, or for a letter you already have, a letter is worth 20 gold. Bruiser (tough, body powers
+  nobody fetches hops to a new spot every 30 seconds (two at most are out at once). Letters carry over between rounds.
+  Spell B-O-N-K and the letters start over with a better prize each time, claimed in the next shop:
+  1. a bonus class choice;
+  2. double the stacks of one power you have;
+  3. a mythic power, one of three offered: Phoenix (rise again when bonked), Storm Caller (lightning on the 3 nearest
+     enemies every 4 seconds), Midas Touch (double gold, bonks heal), Double Trouble (double gun damage), Ghost Walk
+     (untouchable for 1.5 seconds after every bonk).
+  After the third, or for a letter you already have, a letter is worth 20 gold.
   stronger), Speedster (fast, extra air hop), Elementalist (fire, frost and lightning stronger), Sharpshooter (gun damage and
   headshots), Wizard (better abilities), Tycoon (gold, cheaper shop, re-rolls), Reaper (heals on bonks, built-in Soul Jar).
 - **Little permanent bonuses** (glowing icons on the map): +6 max health, +2% speed, +3% damage, +3% fire speed, +3% jump.

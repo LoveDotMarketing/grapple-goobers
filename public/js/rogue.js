@@ -1,6 +1,6 @@
 // Rogue-like mode screens: the shop between rounds, your Goober's build, and the little in-round HUD.
 import { WEAPONS, GUN_COUNT } from '/shared/constants.js';
-import { RG, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, CLASS_UP, KIND_NAME, bodyStats, gunFor, abilityFor, offerInfo, stacks, augCount, powCount, priceOf } from '/shared/rogue.js';
+import { RG, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, CLASS_UP, GMODS, MYTHICS, KIND_NAME, bodyStats, gunFor, abilityFor, offerInfo, stacks, augCount, powCount, priceOf } from '/shared/rogue.js';
 import { $, esc, show } from './ui.js';
 import { sfx } from './audio.js';
 
@@ -16,7 +16,7 @@ export function buildHtml(rg) {
   let guns = '';
   for (let w = 0; w < GUN_COUNT; w++) {
     if (!(rg.inv & (1 << w))) continue;
-    const W = WEAPONS[w], G = gunFor(w, b, false), mods = chips(b.mods[w], WMODS) || '<span class="none">no modifiers</span>';
+    const W = WEAPONS[w], G = gunFor(w, b, false), mods = (chips(b.mods[w], WMODS) + ((b.gmods && b.gmods[w]) || []).map(k => `<span class="chip t${GMODS[k].tier}" title="${esc(GMODS[k].desc)}">${GMODS[k].icon} ${esc(GMODS[k].name)}</span>`).join('')) || '<span class="none">no modifiers</span>';
     guns += `<div class="brow"><b>${W.icon} ${esc(W.silly)}</b><small>${Math.round(G.dmg * (G.pellets || 1))} dmg · ${(1 / G.cd).toFixed(1)}/s</small><div>${mods}</div></div>`;
   }
   const abil = [0, 1].map(s => {
@@ -32,15 +32,17 @@ export function buildHtml(rg) {
     extra.map(X => `<div class="brow"><b>${X.icon} ${esc(X.name)} <span class="none">(extra class)</span></b><small>${esc(X.desc)}</small></div>`).join('') : `<span class="none">you choose a class before round ${RG.classRound}</span>`;
   const pows = stacks(b.pows).map(([k, n]) => `<div class="brow"><b>${POWERS[k].icon} ${esc(POWERS[k].name)}${n > 1 ? ' ×' + n : ''}</b><small>${esc(POWERS[k].desc)}${n > 1 ? ' · each extra copy: ' + esc(POWERS[k].per) : ''}</small></div>`).join('') || '<span class="none">none yet</span>';
   return `<div class="bstats"><span>❤️ ${st.maxHp}</span><span>👟 ${pct(st.speed)}</span><span>💪 ${pct(st.dmg)}</span><span>⚡ ${pct(st.rate)}</span><span>🦘 ${pct(st.jump)}</span></div>
-    <h4>Class</h4>${cls}<h4>Powers</h4>${pows}<h4>Guns</h4>${guns}<h4>Abilities</h4>${abil}<h4>Augments</h4><div class="chips">${augs}</div><h4>B-O-N-K letters</h4><div class="chips">${b.bonk ? '<span class="chip">✅ Spelled! Bonus class choice earned</span>' : [...'BONK'].map((ch, i) => `<span class="chip" style="opacity:${b.letters & (1 << i) ? 1 : 0.3}">${ch}</span>`).join('') + ' <span class="none">find all four for a bonus class choice</span>'}</div><h4>Found on the map</h4><div class="chips">${found}</div>`;
+    <h4>Class</h4>${cls}${b.myth ? `<h4>Mythic power</h4><div class="brow"><b>${MYTHICS[b.myth].icon} ${esc(MYTHICS[b.myth].name)}</b><small>${esc(MYTHICS[b.myth].desc)}</small></div>` : ''}<h4>Powers</h4>${pows}<h4>Guns</h4>${guns}<h4>Abilities</h4>${abil}<h4>Augments</h4><div class="chips">${augs}</div><h4>B-O-N-K letters (spelled ${b.bonkN || 0} of 3 times)</h4><div class="chips">${b.bonk ? '<span class="chip">✅ All three rewards earned. Letters are worth gold now</span>' : [...'BONK'].map((ch, i) => `<span class="chip" style="opacity:${b.letters & (1 << i) ? 1 : 0.3}">${ch}</span>`).join('') + ` <span class="none">next reward: ${['a bonus class choice', 'double the stacks of one power', 'a mythic power'][b.bonkN || 0]}</span>`}</div><h4>Found on the map</h4><div class="chips">${found}</div>`;
 }
 
 let pick = null; // an offer waiting for "where does it go?": { src: 'draft' | 'shop', i, c }
 export function initShop(h) {
   const click = src => e => {
+    const ban = e.target.closest('[data-ban]');
+    if (ban) { pick = null; h.banish(src, Number(ban.dataset.ban)); sfx.nope(); return; } // the little 🚫 on a card
     const el = e.target.closest('[data-i]'); if (!el || el.classList.contains('no')) return;
     const i = Number(el.dataset.i), o = (src === 'draft' ? h.rg().draft : h.rg().offers)[i];
-    if (o.c === 'gun' || o.c === 'aug' || o.c === 'pow') { h.take(src, i); pick = null; } else { pick = { src, i, c: o.c }; h.redraw(); }
+    if (o.c === 'gun' || o.c === 'aug' || o.c === 'pow' || o.c === 'gmod') { h.take(src, i); pick = null; } else { pick = { src, i, c: o.c }; h.redraw(); }
     sfx.tick();
   };
   $('shopDraft').onclick = click('draft');
@@ -53,6 +55,7 @@ export function initShop(h) {
   $('draftReroll').onclick = () => { pick = null; h.reroll('draft'); sfx.tick(); };
   $('shopReroll').onclick = () => { pick = null; h.reroll('shop'); sfx.tick(); };
   $('shopReady').onclick = () => { h.ready(); sfx.go(); };
+  $('shopBonk').onclick = e => { const el = e.target.closest('[data-dbl],[data-myth]'); if (!el) return; if (el.dataset.dbl) h.dbl(el.dataset.dbl); else h.myth(el.dataset.myth); sfx.win(); };
   $('shopClass').onclick = e => { const el = e.target.closest('[data-cls]'); if (el) { if (el.dataset.two) h.cls2(el.dataset.cls); else h.cls(el.dataset.cls); sfx.saved(); } };
 }
 export function resetShop() { pick = null; }
@@ -61,7 +64,8 @@ let own = null; // my build, so a card can say "you have 2"
 const card = (o, i, cls, foot, picked) => {
   const I = offerInfo(o), have = !own ? 0 : o.c === 'aug' ? augCount(own, o.k) : o.c === 'pow' ? powCount(own, o.k) : 0;
   if (o.c === 'pow' && have) I.desc = 'Stack it: ' + POWERS[o.k].per;
-  return `<div class="offer ${o.c} ${cls} ${picked ? 'picked' : ''}" data-i="${i}"><em>${I.tag}${have ? ' · you have ' + have : ''}</em><span>${I.icon}</span><b>${esc(I.name)}</b><small>${esc(I.desc)}</small><i>${foot}</i></div>`;
+  const canBan = own && own.banish > 0 && !cls.includes('no') || (own && own.banish > 0 && cls.includes('poor'));
+  return `<div class="offer ${o.c} ${I.tier ? 't' + I.tier : ''} ${cls} ${picked ? 'picked' : ''}" data-i="${i}">${canBan ? `<u class="ban" data-ban="${i}" title="Banish: never offer me this again this match">🚫</u>` : ''}<em>${I.tag}${have ? ' · you have ' + have : ''}</em><span>${I.icon}</span><b>${esc(I.name)}</b><small>${esc(I.desc)}</small><i>${foot}</i></div>`;
 };
 export function renderShop(S) {
   const rg = S.rg; if (!rg) return;
@@ -80,7 +84,17 @@ export function renderShop(S) {
   $('draftTitle').textContent = taken ? '🎁 Free pick taken!' : '🎁 Free pick: choose ONE of these';
   $('shopDraft').innerHTML = draft.map((o, i) => card(o, i, o.sold ? 'got no' : taken ? 'sold no' : '', o.sold ? 'YOURS' : taken ? '' : 'FREE', pick && pick.src === 'draft' && pick.i === i)).join('');
   $('draftReroll').textContent = `🎲 Different picks (${b.rerolls} re-roll${b.rerolls === 1 ? '' : 's'} left)`; $('draftReroll').disabled = taken || b.rerolls < 1;
-  $('shopGold').textContent = `🪙 ${b.gold} gold   ⭐ ${b.score} score   🎲 ${b.rerolls}`;
+  $('shopGold').textContent = `🪙 ${b.gold} gold   ⭐ ${b.score} score   🎲 ${b.rerolls}   🚫 ${b.banish} banish${b.banish === 1 ? '' : 'es'}`;
+  // B-O-N-K rewards 2 and 3 waiting to be chosen
+  let bk = '';
+  if (b.pendDouble > 0) {
+    const st = stacks(b.pows);
+    bk += `<div class="draftHead"><b>🅱️ B-O-N-K reward: DOUBLE the stacks of one power</b></div><div class="bonkRow">` +
+      (st.length ? st.map(([k, n]) => `<div class="offer pow" data-dbl="${k}"><span>${POWERS[k].icon}</span><b>${esc(POWERS[k].name)}</b><small>×${n} becomes ×${n * 2}</small></div>`).join('') : '<span class="none">You have no powers yet. Buy or pick one now, or you get 150 gold instead when the round starts.</span>') + '</div>';
+  }
+  if (b.pendMyth) bk += `<div class="draftHead"><b>🅱️ B-O-N-K reward: choose a MYTHIC power</b></div><div class="bonkRow">` +
+    b.pendMyth.map(k => `<div class="offer myth" data-myth="${k}"><span>${MYTHICS[k].icon}</span><b>${esc(MYTHICS[k].name)}</b><small>${esc(MYTHICS[k].desc)}</small></div>`).join('') + '</div>';
+  $('shopBonk').innerHTML = bk; show('shopBonk', !!bk);
   $('shopOffers').innerHTML = rg.offers.map((o, i) => { const cost = priceOf(o, b); return card(o, i, o.sold ? 'sold no' : b.gold < cost ? 'poor no' : '', o.sold ? 'SOLD' : '🪙 ' + cost, pick && pick.src === 'shop' && pick.i === i); }).join('');
   let ph = '';
   const po = pick && (pick.src === 'draft' ? draft : rg.offers)[pick.i];
@@ -107,7 +121,7 @@ export function renderShop(S) {
 export function hudBuild(S) {
   const rg = S.rg; if (!rg) return;
   $('rgGold').textContent = `🎲 ${rg.b.rerolls}  🪙 ${rg.b.gold}`;
-  $('rgBonk').innerHTML = rg.b.bonk ? '<b class="on">BONK ✓</b>' : [...'BONK'].map((ch, i) => `<b class="${rg.b.letters & (1 << i) ? 'on' : ''}">${ch}</b>`).join(''); $('rgScore').textContent = `⭐ ${rg.b.score}`;
+  $('rgBonk').innerHTML = (rg.b.myth ? `<span title="${esc(MYTHICS[rg.b.myth].name)}">${MYTHICS[rg.b.myth].icon}</span> ` : '') + (rg.b.bonk ? '<b class="on">BONK ✓✓✓</b>' : '') + (rg.b.bonk ? '' : `<i>${'✓'.repeat(rg.b.bonkN || 0)}</i>`) + (rg.b.bonk ? '' : [...'BONK'].map((ch, i) => `<b class="${rg.b.letters & (1 << i) ? 'on' : ''}">${ch}</b>`).join('')); $('rgScore').textContent = `⭐ ${rg.b.score}`;
   $('rgPows').innerHTML = (rg.b.cls ? `<span title="${esc(CLASSES[rg.b.cls].name)}">${CLASSES[rg.b.cls].icon}${rg.b.clsUp ? '<b>⬆</b>' : ''}</span>` : '') + (rg.b.xcls || []).map(k => `<span>${CLASSES[k].icon}</span>`).join('') + stacks(rg.b.pows).map(([k, n]) => `<span>${POWERS[k].icon}${n > 1 ? '<b>' + n + '</b>' : ''}</span>`).join('');
   for (const s of [0, 1]) {
     const k = rg.b.abil[s], el = $('ab' + s);
