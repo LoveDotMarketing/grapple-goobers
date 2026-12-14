@@ -455,16 +455,21 @@ function spawnProj(owner, w, o, d, E) {
   const p = { id: G.nextProj++, by: owner.id, w, x: o[0], y: o[1], z: o[2], vx: d[0] * W.speed, vy: d[1] * W.speed + (W.grav ? 3 : 0), vz: d[2] * W.speed, t: 0, grav: W.grav || 0, fuse: W.fuse, rest: false };
   if (E) { p.dmg = E.dmg; p.radius = E.radius; p.crit = E.crit; p.leech = E.leech; p.gm = E.gm || []; p.impact = p.gm.includes('g_impact'); p.noSelf = p.gm.includes('r_jet'); p.hunter = Math.pow(1.4, augCount(owner.rg, 'hunter')); }
   G.projs.push(p);
-  cast({ t: 'proj', id: p.id, by: p.by, w, o: [r2(p.x), r2(p.y), r2(p.z)], v: [r2(p.vx), r2(p.vy), r2(p.vz)] });
+  cast({ t: 'proj', id: p.id, by: p.by, w, o: [r2(p.x), r2(p.y), r2(p.z)], v: [r2(p.vx), r2(p.vy), r2(p.vz)], k: E && E.look });
 }
 
 function explode(p) {
   if (p.gm && p.gm.length) {
     const owner0 = G.ents.get(p.by);
     if (Powers.onBlast(G, mobApi, p, Date.now())) { cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: 0.6 }); return; } // a black hole opens instead of a bang
-    if (p.gm.includes('r_cluster') && owner0) for (let i = 0; i < 3; i++) { // three bomblets hop out
-      const a = Math.random() * 6.28;
-      spawnProj(owner0, 3, [p.x, p.y + 0.4, p.z], [Math.cos(a) * 0.7, 0.7, Math.sin(a) * 0.7], { ...WEAPONS[3], dmg: 45, radius: 4.2, speed: 9, fuse: 0.6 + Math.random() * 0.4, crit: 0, leech: 0 });
+    if (p.gm.includes('r_cluster') && owner0) { // Cluster Rocket: three bomblets fly out in different directions and go off a moment later
+      // They start a step back along the way the rocket came (so they are never inside the wall it hit), and are thrown far
+      // high enough to be seen arcing over the fireball. Before, they hopped low and went off inside it, where nobody could see them.
+      const sp = Math.hypot(p.vx, p.vy, p.vz) || 1, bx = p.x - p.vx / sp * 0.7, by = p.y - p.vy / sp * 0.7 + 0.5, bz = p.z - p.vz / sp * 0.7, a0 = Math.random() * 6.28;
+      for (let i = 0; i < 3; i++) {
+        const a = a0 + i * 2.094 + (Math.random() - 0.5) * 0.6;
+        spawnProj(owner0, 3, [bx, by, bz], [Math.cos(a) * 0.5, 0.86, Math.sin(a) * 0.5], { ...WEAPONS[3], dmg: 50, radius: 4.5, speed: 9.5, fuse: 1.05 + i * 0.18 + Math.random() * 0.15, crit: 0, leech: 0, look: 'bomblet' }); // up and out: they arc over the fireball and come down about 5 m away
+      }
     }
   }
   const W0 = WEAPONS[p.w], lucky = p.crit && Math.random() < p.crit ? 2 : 1;

@@ -734,10 +734,11 @@ const H = {
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.5, 10), new THREE.MeshLambertMaterial({ color: 0xf8f9fa })); body.rotation.x = Math.PI / 2;
       const nose = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.22, 10), new THREE.MeshLambertMaterial({ color: 0xff4d4d })); nose.rotation.x = Math.PI / 2; nose.position.z = 0.36;
       mesh.add(body, nose);
-    } else mesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), new THREE.MeshLambertMaterial({ color: 0xc65bff }));
+    } else if (m.k === 'bomblet') mesh = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), new THREE.MeshBasicMaterial({ color: 0xff8a1f })); // a Cluster Rocket bomblet: big, bright and trailing sparks
+    else mesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), new THREE.MeshLambertMaterial({ color: 0xc65bff }));
     scene.add(mesh);
-    S.projs.set(m.id, { id: m.id, w: m.w, by: m.by, x: m.o[0], y: m.o[1], z: m.o[2], vx: m.v[0], vy: m.v[1], vz: m.v[2], grav: WEAPONS[m.w].grav || 0, rest: false, done: false, t: 0, mesh });
-    if (m.by !== S.id) sfx[WEAPONS[m.w].key](volAt(m.o[0], m.o[1], m.o[2]));
+    S.projs.set(m.id, { id: m.id, w: m.w, by: m.by, x: m.o[0], y: m.o[1], z: m.o[2], vx: m.v[0], vy: m.v[1], vz: m.v[2], grav: WEAPONS[m.w].grav || 0, rest: false, done: false, t: 0, mesh, bomblet: m.k === 'bomblet' });
+    if (m.k === 'bomblet') sfx.grenade(volAt(m.o[0], m.o[1], m.o[2]) * 0.6); else if (m.by !== S.id) sfx[WEAPONS[m.w].key](volAt(m.o[0], m.o[1], m.o[2]));
   },
   boom(m) {
     const p = S.projs.get(m.id);
@@ -1101,7 +1102,10 @@ function updateProjs(dt) {
       p.mesh.lookAt(lookV.set(p.x + p.vx, p.y + p.vy, p.z + p.vz));
       fx.spark(p.x, p.y, p.z, (Math.random() - 0.5) * 1.5, (Math.random() - 0.5) * 1.5, (Math.random() - 0.5) * 1.5, 0.45, 0.22, -1, Math.random() < 0.5 ? 0xffb347 : 0xdddddd);
       if (hit) { p.done = true; p.mesh.visible = false; }
-    } else { p.mesh.rotation.x += dt * 9; p.mesh.rotation.z += dt * 6; }
+    } else {
+      p.mesh.rotation.x += dt * 9; p.mesh.rotation.z += dt * 6;
+      if (p.bomblet) { p.mesh.scale.setScalar(1 + Math.sin(p.t * 30) * 0.25); if (Math.random() < dt * 50) fx.spark(p.x, p.y, p.z, (Math.random() - 0.5) * 2, 1 + Math.random() * 2, (Math.random() - 0.5) * 2, 0.5, 0.16, 4, Math.random() < 0.5 ? 0xffd23f : 0xff5a3c); }
+    }
   }
 }
 

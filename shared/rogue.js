@@ -45,7 +45,7 @@ export const GMODS = {
   s_double: { gun: 1, tier: 2, name: 'Double Barrel', icon: '✌️', desc: 'Ka-Blammo fires two blasts per click' },
   s_fire: { gun: 1, tier: 2, name: "Dragon's Breath", icon: '🐲', desc: 'Ka-Blammo pellets set targets on fire' },
   s_storm: { gun: 1, tier: 3, name: 'Shrapnel Storm', icon: '🌪️', desc: 'Everything a Ka-Blammo blast hits explodes' },
-  r_cluster: { gun: 2, tier: 2, name: 'Cluster Rocket', icon: '🎇', desc: 'Big Whoosh rockets throw out three bomblets when they go off' },
+  r_cluster: { gun: 2, tier: 2, name: 'Cluster Rocket', icon: '🎇', desc: 'When a Big Whoosh rocket goes off, three glowing bomblets fly out and explode around it a second later' },
   r_jet: { gun: 2, tier: 2, name: 'Rocket Jumper', icon: '🦵', desc: 'Your own rockets never hurt you (they still launch you)' },
   r_nuke: { gun: 2, tier: 3, name: 'Mini Nuke', icon: '☢️', desc: 'Big Whoosh: double the blast size and 80% more damage, but it reloads slower' },
   g_impact: { gun: 3, tier: 2, name: 'Impact Fuse', icon: '💢', desc: 'Bloop Tube grenades go off the moment they touch anything' },
