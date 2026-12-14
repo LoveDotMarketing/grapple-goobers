@@ -12,7 +12,7 @@ import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from 
 import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
-import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, priceOf, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
+import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
 import * as Powers from './server/powers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -187,7 +187,7 @@ function roundMsg(e) {
   const now = Date.now();
   return {
     t: 'round', n: G.round, of: G.rounds, map: G.map, guns: G.settings.guns, gun: G.roundGun, saved: !!G.savedId,
-    gone: G.gone, mode: G.mode, fx: G.fx, rg: G.rogue, ffa: G.ffa, kind: G.rogue ? roundKind(G.round) : '', boss: G.mode === 'boss' && G.mobs[0] ? G.mobs[0].kind : -1,
+    gone: G.gone, mode: G.mode, fx: G.fx, rg: G.rogue, ffa: G.ffa, kind: G.rogue ? roundKind(G.round) : '', boss: G.mode === 'boss' && G.mobs[0] ? G.mobs[0].kind : -1, giants: G.mode === 'boss' ? G.mobs.filter(o => !o.mini && o.horde === undefined).length : 0,
     ms: Math.max(0, G.endsAt - now), warm: Math.max(0, G.warmUntil - now),
     pickups: G.pickups.map(p => [p.k, p.t, p.x, p.y, p.z, p.on ? 1 : 0]),
     you: { x: e.x, y: e.y, z: e.z, yaw: e.yaw, inv: e.inv, cur: e.cur },
@@ -210,7 +210,7 @@ function startMatch() {
   syncBots();
   G.round = 0; G.roundGun = -1; G.pendingFx = null;
   if (G.rogue) { // everyone starts with just the Pew Pew and some pocket money, then goes shopping
-    for (const e of G.ents.values()) { e.rg = newBuild(); e.inv = 1; e.cur = 0; if (!e.bot) e.rg.pows.push(...TEST_RG_POWS.filter(k => POWERS[k])); }
+    for (const e of G.ents.values()) { e.rg = newBuild(); e.inv = 1; e.cur = 0; if (!e.bot) { e.rg.pows.push(...TEST_RG_POWS.filter(k => POWERS[k])); if (CLASSES[process.env.TEST_RG_CLS]) e.rg.cls = process.env.TEST_RG_CLS; } }
     G.round = TEST_RG_ROUND - 1;
     cast(roster());
     toShop();
@@ -262,13 +262,26 @@ function nextRound() {
   G.phase = 'playing';
   for (const e of G.ents.values()) { e.alive = false; e.kills = 0; e.deaths = 0; e.dmg = 0; e.rs = 0; e.usedSecond = 0; e.abilAt = [0, 0]; }
   for (const e of G.ents.values()) { resetForSpawn(e); placeAtSpawn(e); e.safeUntil = G.warmUntil + 1500; }
-  if (G.mode === 'boss') { const b = spawnBoss(G); G.bossName = b.name; if (G.ffa) b.hp = b.maxHp = Math.round(b.maxHp * 0.5); } // Goobers are busy with each other too
+  if (G.mode === 'boss') {
+    const b = spawnBoss(G); G.bossName = b.name;
+    if (G.ffa) { // the rogue-like final: one more giant for every 3 Goobers in the room (up to 4), each with less health as Goobers are busy with each other too
+      const n = Math.min(4, 1 + Math.floor(G.ents.size / 3)), all = [b];
+      while (all.length < n) all.push(spawnBoss(G, all.map(o => o.kind)));
+      for (const o of all) o.hp = o.maxHp = Math.round(o.maxHp * (n > 1 ? 0.4 : 0.5));
+      if (n > 1) G.bossName = all.map(o => o.name).join(', ');
+    }
+  }
   else if (G.mode === 'horde') { startHorde(G, now); if (G.rogue) G.horde.wave = Math.max(0, G.round / 2 - 1); } // later horde rounds start on a later wave
   else if (G.fx === 'minis') spawnMinis(G);
   cast(roster());
   if (G.rogue) { // anyone who did not choose a class in time gets a random one
     const keys = Object.keys(CLASSES);
-    for (const e of G.ents.values()) if (e.rg && !e.rg.cls && G.round >= RG.classRound) { e.rg.cls = keys[rand(keys.length)]; e.hp = bodyStats(e.rg).maxHp; }
+    for (const e of G.ents.values()) {
+      if (!e.rg) continue;
+      if (!e.rg.cls && G.round >= RG.classRound) e.rg.cls = keys[rand(keys.length)];
+      else if (e.rg.need2) e.rg.clsUp = true; // no round 6 choice made: power up the class you have
+      e.rg.need = e.rg.need2 = false; e.hp = bodyStats(e.rg).maxHp;
+    }
     Powers.resetRound(G);
   }
   for (const e of G.ents.values()) if (e.ws) { send(e.ws, roundMsg(e)); if (e.rg) sendRg(e); }
@@ -490,8 +503,9 @@ const mobApi = {
   preHit(by, m, amt) { return by.rg ? amt * Powers.gunMul(by) + Powers.onHit(G, mobApi, by, m, amt, Date.now()) : amt; },
   onMobBonk(by, m) { if (by.rg) Powers.onBonk(G, mobApi, by, m, Date.now()); },
   onBossDead(m, by) { // a moment to celebrate, then the round ends (in the rogue-like final the fight goes on)
+    if (G.ffa) { if (by) award(by, RG.bossKill.score, RG.bossKill.gold); if (!G.mobs.some(o => o.alive && !o.mini && o.horde === undefined)) G.bossRes = 'won'; return; } // every giant must fall
     G.bossRes = 'won';
-    if (G.ffa) { if (by) award(by, RG.bossKill.score, RG.bossKill.gold); } else G.endsAt = Math.min(G.endsAt, Date.now() + 3500);
+    if (G.ffa) { } else G.endsAt = Math.min(G.endsAt, Date.now() + 3500);
   },
   // rogue-like: score and gold for hurting and bonking monsters, and healing from leech
   onMobHurt(by, m, amt, w) {
@@ -499,7 +513,9 @@ const mobApi = {
     onDealt(by, amt, w);
     if (m.horde === undefined && !m.mini) { by.bossAcc = (by.bossAcc || 0) + amt; const n = Math.floor(by.bossAcc / RG.bossPer); if (n) { by.bossAcc -= n * RG.bossPer; award(by, n, n / 2); } }
   },
-  onMobKill(by, m) { if (m.horde !== undefined) { const g = RG.gremlin[m.horde] || RG.gremlin[0]; award(by, g[0], g[1]); } },
+  onMobKill(by, m) { // elites are worth double, mini bosses eight times, the little ones from a Splitting gremlin a third
+    if (m.horde !== undefined) { const g = RG.gremlin[m.horde] || RG.gremlin[0], k = m.big === 2 ? 8 : m.big === 1 ? 2 : m.small ? 0.34 : 1; award(by, g[0] * k, g[1] * k); }
+  },
 };
 
 // ---------------- rogue-like mode ----------------
@@ -517,7 +533,7 @@ function onDealt(e, amt, w) {
   const L = gunFor(w, e.rg, false).leech;
   if (L) { e.leechAcc = (e.leechAcc || 0) + amt * L; if (e.leechAcc >= 1) { const n = Math.floor(e.leechAcc); e.leechAcc -= n; heal(e, n); } }
 }
-const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, pows: e.rg.pows, cls: e.rg.cls }, need: !!e.rg.need, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
+const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, pows: e.rg.pows, cls: e.rg.cls, cls2: e.rg.cls2, clsUp: e.rg.clsUp }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
 const sendRg = e => { e.rgDirty = false; if (e.ws) send(e.ws, rgMsg(e)); };
 
 // Everything this Goober could be offered right now: guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
@@ -599,9 +615,15 @@ function toShop() {
   for (const e of G.ents.values()) {
     if (!e.rg) e.rg = newBuild();
     e.alive = false; e.ready = false; e.rg.draft = null; rollOffers(e); rollDraft(e);
-    if (G.round > 0) e.rg.rerolls += RG.roundRerolls + (e.rg.cls === 'tycoon' ? 1 : 0);
+    if (G.round > 0) e.rg.rerolls += RG.roundRerolls + lv(e.rg, 'tycoon', 0, 1, 2);
     e.rg.need = !e.rg.cls && G.round + 1 >= RG.classRound; // time to choose a class
-    if (e.bot) { if (e.rg.need) { const keys = Object.keys(CLASSES); e.rg.cls = keys[rand(keys.length)]; e.rg.need = false; } botDraft(e); botShop(e); }
+    e.rg.need2 = !!e.rg.cls && !e.rg.cls2 && !e.rg.clsUp && G.round + 1 >= RG.class2Round; // round 6: power it up, or add a second class
+    if (e.bot) {
+      const keys = Object.keys(CLASSES);
+      if (e.rg.need) { e.rg.cls = keys[rand(keys.length)]; e.rg.need = false; }
+      else if (e.rg.need2) { if (Math.random() < 0.5) e.rg.clsUp = true; else e.rg.cls2 = keys.filter(k => k !== e.rg.cls)[rand(keys.length - 1)]; e.rg.need2 = false; }
+      botDraft(e); botShop(e);
+    }
   }
   cast(scores());
   const next = G.round + 1;
@@ -688,7 +710,7 @@ function tickRoom(now, dt) {
       }
     }
     if (G.navDirty && now - G.navDirty > 1200) { G.nav = new NavGrid(G.world); G.navDirty = 0; } // bots learn about new holes in walls
-    if (G.rogue) Powers.tick(G, mobApi, dt, now);
+    if (G.rogue || G.mode === 'horde') Powers.tick(G, mobApi, dt, now); // also runs fire and frost from elite gremlins in classic horde rounds
     if (G.rogue && G.scoreDirty && now - (G.scoreAt || 0) > 1000) { G.scoreDirty = false; G.scoreAt = now; cast(scores()); }
     if (G.mode === 'horde') updateHorde(G, dt, now, live, mobApi);
     else if (G.mobs.length) updateMobs(G, dt, now, live, mobApi);
@@ -874,10 +896,15 @@ function onMessage(ws, m) {
       useAbility(e, m.s, d, now);
       break;
     }
-    case 'buy': case 'draft': case 'reroll': case 'ready': case 'cls': { // rogue-like shop
+    case 'buy': case 'draft': case 'reroll': case 'ready': case 'cls': case 'cls2': { // rogue-like shop
       if (!e.rg || G.phase !== 'shop') return;
       if (m.t === 'buy') { if (buy(e, m.i, m.to)) cast(scores()); }
       else if (m.t === 'draft') takeDraft(e, m.i, m.to);
+      else if (m.t === 'cls2') { // round 6: 'up' powers up your class, a class name adds it as a second class
+        if (!e.rg.need2) return;
+        if (m.k === 'up') e.rg.clsUp = true; else if (Object.hasOwn(CLASSES, m.k) && m.k !== e.rg.cls) e.rg.cls2 = m.k; else return;
+        e.rg.need2 = false;
+      }
       else if (m.t === 'cls') { if (e.rg.need && !e.rg.cls && Object.hasOwn(CLASSES, m.k)) { e.rg.cls = m.k; e.rg.need = false; } } // choose a class (once)
       else if (m.t === 'reroll') { // new offers: a re-roll token if you have one, gold if not. The free pick only takes tokens.
         const draft = m.what === 'draft';

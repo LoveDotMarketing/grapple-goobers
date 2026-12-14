@@ -50,6 +50,26 @@ export const HORDE = [
   { key: 'boomer', name: 'Boomer Gremlin', r: 0.5, h: 1.25, hp: 45, spd: 6.2, dmg: 45, scale: 1.1, color: 0xff5a3c, dark: 0x8a1c0a, from: 2, share: 2, boom: 4.5 },
   { key: 'spitter', name: 'Spitter Gremlin', r: 0.45, h: 1.2, hp: 30, spd: 4.6, dmg: 14, scale: 1, color: 0x38d9a9, dark: 0x0b7a5c, from: 2, share: 2, spit: true },
 ];
+// The gremlins' own item pool. About 1 gremlin in 7 is an ELITE with one of these (two on later waves);
+// a MINI BOSS always has two or three. kind: 'mod' = a plain number change, 'aug' = changes the gremlin, 'pow' = it does something to you.
+export const GREM_AFFIX = [
+  { key: 'tough', name: 'Tough', kind: 'mod', color: 0x868e96, desc: 'more than double the health' },
+  { key: 'swift', name: 'Swift', kind: 'mod', color: 0xffe066, desc: '50% faster' },
+  { key: 'vicious', name: 'Vicious', kind: 'mod', color: 0xe03131, desc: 'hits 80% harder' },
+  { key: 'armored', name: 'Armoured', kind: 'aug', color: 0x74c0fc, desc: 'takes half damage' },
+  { key: 'regen', name: 'Regrowing', kind: 'aug', color: 0x51cf66, desc: 'heals quickly when left alone' },
+  { key: 'splitter', name: 'Splitting', kind: 'aug', color: 0xf783ac, desc: 'splits into two little gremlins when bonked' },
+  { key: 'burning', name: 'Burning', kind: 'pow', color: 0xff922b, desc: 'its attacks set you on fire' },
+  { key: 'frosty', name: 'Frosty', kind: 'pow', color: 0x99e9f2, desc: 'its attacks chill and slow you' },
+  { key: 'shocking', name: 'Shocking', kind: 'pow', color: 0xfff3bf, desc: 'zaps anyone standing close' },
+  { key: 'volatile', name: 'Volatile', kind: 'pow', color: 0xff6b6b, desc: 'explodes when bonked' },
+];
+export const affixBit = key => 1 << GREM_AFFIX.findIndex(a => a.key === key);
+export const affixList = mask => GREM_AFFIX.filter((a, i) => mask & (1 << i));
+// how big a gremlin is drawn and how big its hit box is: 0 plain, 1 elite, 2 mini boss
+export const GREM_SIZE = [1, 1.25, 2.2];
+export const gremName = (kind, mask, big) => (big === 2 ? 'MINI BOSS ' : '') + affixList(mask).map(a => a.name).join(' ') + (mask ? ' ' : '') + (HORDE[kind] || HORDE[0]).name;
+
 // spit blobs: speed, how hard they drop, how long they last (seconds)
 export const SPIT = { speed: 13, grav: 5, life: 4 };
 

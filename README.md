@@ -73,7 +73,7 @@ Boosts: 👟 Zoomies (run fast), 🦘 Mega Jump, 🎈 Moon Mode (low gravity) - 
 Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own rules:
 
 - **Round plan:** odd rounds are Goober vs Goober, even rounds are everyone vs the gremlin horde, and round 7 is a
-  free-for-all with a giant stomping about.
+  free-for-all with giants stomping about: one, plus one more for every 3 Goobers in the room (bots count), up to four.
 - **Score wins**, not bonks. Bonking a Goober is 100 score, a gremlin 10 to 50, and hurting a giant gives score as you go
   (plus 400 for the last hit). Most score after round 7 is the Grand Goober.
 - **Gold** comes from the same things (a Goober 50, a gremlin 5 to 25) plus 60 for everyone after each round.
@@ -96,7 +96,8 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
   Orbitals and Static Field hurt whatever gets close. Momentum, Last Laugh, Soul Jar and Dragon Hoard make your guns hit harder
   for going fast, being hurt, bonking a lot, or hoarding gold. Lucky Seven makes every 7th hit a triple.
   Burning spreads when its victim is bonked; chilled enemies are slower and take a quarter more damage from powers.
-- **Classes:** in the shop before round 3 everyone chooses one, for keeps (no choice = a random one). Bruiser (tough, body powers
+- **Classes:** in the shop before round 3 everyone chooses one, for keeps (no choice = a random one). In the shop before round 6
+  everyone chooses again: power up the class they have, or add a second class at normal strength (no choice = power up). Bruiser (tough, body powers
   stronger), Speedster (fast, extra air hop), Elementalist (fire, frost and lightning stronger), Sharpshooter (gun damage and
   headshots), Wizard (better abilities), Tycoon (gold, cheaper shop, re-rolls), Reaper (heals on bonks, built-in Soul Jar).
 - **Little permanent bonuses** (glowing icons on the map): +6 max health, +2% speed, +3% damage, +3% fire speed, +3% jump.
@@ -121,6 +122,15 @@ the map at once. Every gremlin you bonk counts as a bonk, and the most bonks win
 | 🟠 Hopper Gremlin | Leaps at you, and up on to roofs. |
 | 🔴 Boomer Gremlin | Runs up, lights its fuse (it blinks and whistles) and explodes. Bonk it early and it blows up the gremlins around it instead. From wave 2. |
 | 🟦 Spitter Gremlin | Stops at a distance and spits slow blobs you can dodge. From wave 2. |
+
+**Waves get nastier as well as bigger.** More gremlins can be on the map at once as waves go on (40 on wave 1, 4 more
+each wave, up to 60), and the gremlins have an item pool of their own:
+
+- **Elites:** about 1 gremlin in 7 is bigger, sparkles, and carries one gremlin item (two on wave 4 and later).
+- **Mini bosses:** one from wave 2, two from wave 5, three from wave 8. Huge, lots of health, and always two or three items.
+- **Gremlin items:** Tough, Swift, Vicious (plain number boosts); Armoured, Regrowing, Splitting (change the gremlin);
+  Burning, Frosty, Shocking, Volatile (do something to you). The name tells you what it has, e.g. "Burning Swift Hopper Gremlin".
+- In Rogue-like mode an elite is worth double score and gold, and a mini boss eight times.
 
 ## Monster rounds
 

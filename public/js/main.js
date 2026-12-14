@@ -1,7 +1,7 @@
 // Grapple Goobers - browser game client.
 import * as THREE from 'three';
 import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE, DUCK_H, DUCK_EYE } from '/shared/physics.js';
-import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE, HORDE, SPIT } from '/shared/constants.js';
+import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE, HORDE, SPIT, GREM_SIZE, affixList, gremName } from '/shared/constants.js';
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { HordeView } from './horde.js';
 import * as RUI from './rogue.js';
@@ -116,6 +116,7 @@ RUI.initShop({
   reroll: what => send({ t: 'reroll', what }),
   ready: () => send({ t: 'ready' }),
   cls: k => send({ t: 'cls', k }),
+  cls2: k => send({ t: 'cls2', k }),
   redraw: () => RUI.renderShop(S),
 });
 // the shop countdown ticks even though nothing is being drawn behind it
@@ -280,8 +281,11 @@ function syncHorde(list, hw) {
     let o = S.mobs.get(a[0]);
     if (!o) {
       const T = HORDE[a[1]] || HORDE[0];
-      o = { isMob: true, horde: true, type: a[1], id: a[0], x: a[2], y: a[3], z: a[4], yaw: a[5], r: T.r, h: T.h, hp: a[6], flash: 0, phase: Math.random() * 6, pop: 0.2, st: 0 };
-      S.mobs.set(o.id, o); S.mobNames.set(o.id, 'a ' + T.name);
+      // a[8] = which gremlin items it carries, a[9] = size: 1 elite, 2 mini boss, 3 a little one from a Splitting gremlin
+      const aff = a[8] || 0, big = a[9] === 3 ? 0 : (a[9] || 0), size = a[9] === 3 ? 0.7 : GREM_SIZE[big], afx = affixList(aff);
+      o = { isMob: true, horde: true, type: a[1], id: a[0], x: a[2], y: a[3], z: a[4], yaw: a[5], r: T.r * size, h: T.h * size, hp: a[6], maxHp: a[6], flash: 0, phase: Math.random() * 6, pop: 0.2, st: 0,
+        aff, big, size, tint: afx.length ? afx[0].color : 0, tint2: afx.length > 1 ? afx[1].color : 0 };
+      S.mobs.set(o.id, o); S.mobNames.set(o.id, 'a ' + gremName(a[1], aff, big));
     }
     o.tx = a[2]; o.ty = a[3]; o.tz = a[4]; o.tyaw = a[5]; o.hp = a[6];
     if (a[7] === 1 && o.st !== 1) sfx.fuse(volAt(o.x, o.y, o.z)); // a boomer just lit its fuse: run!
@@ -299,6 +303,10 @@ function updateHorde(dt, t) {
     o.x += (o.tx - o.x) * k; o.y += (o.ty - o.y) * k; o.z += (o.tz - o.z) * k; o.yaw += angDiff(o.yaw, o.tyaw) * k;
     o.phase += Math.hypot(o.x - px, o.z - pz) * 2.6 + dt * 1.5;
     o.flash = Math.max(0, o.flash - dt * 6); o.pop = Math.min(1, o.pop + dt * 3);
+    if (o.tint && Math.random() < dt * (o.big === 2 ? 26 : 9)) { // elites and mini bosses sparkle in the colours of what they carry
+      const a = Math.random() * 6.28, rr = o.r * (0.8 + Math.random() * 0.6);
+      fx.spark(o.x + Math.cos(a) * rr, o.y + Math.random() * o.h, o.z + Math.sin(a) * rr, 0, 1.4, 0, 0.6, o.big === 2 ? 0.16 : 0.1, -1.5, o.tint2 && Math.random() < 0.5 ? o.tint2 : o.tint);
+    }
     list.push(o);
   }
   hordeView.draw(list, t);
@@ -318,7 +326,7 @@ const AURA_GEO = new THREE.TorusGeometry(1, 0.035, 6, 48).rotateX(Math.PI / 2);
 const orbPool = [], auraPool = [];
 function updatePowerFx(dt, t, now) {
   let oi = 0, ai = 0;
-  if (S.phase === 'playing' && S.rogue) {
+  if (S.phase === 'playing') { // (fire and frost also come from elite gremlins in classic horde rounds)
     const a0 = Date.now() / 1000 * 2.4; // the server spins its orbs by the same clock
     for (const [id, sh] of S.show) {
       const o = id === S.id ? (me.alive ? me : null) : S.players.get(id);
@@ -443,7 +451,7 @@ function startRound(m) {
   S.mode = m.mode || 'pvp'; S.fx = m.fx || null; S.skipN = 0; S.skipNeed = 0; S.skipped = false; S.bossHud = '';
   clearMobs(); clearSpits(); S.mobNames.clear();
   const boss = S.mode === 'boss', B = MONSTERS[m.boss] || MONSTERS[0];
-  const horde = S.mode === 'horde'; S.hw = [0, 0, 0]; S.hordeHud = '';
+  const horde = S.mode === 'horde'; S.hw = [0, 0, 0]; S.hordeHud = ''; S.giants = m.giants || 1; S.giantMax = 0;
   UI.show('boss', boss || horde); $('hud').classList.toggle('bossOn', boss || horde);
   if (horde) {
     $('bossName').textContent = '👹 Gremlin horde'; $('bossFill').style.width = '100%'; $('bossSkip').textContent = 'Get ready…';
@@ -451,7 +459,7 @@ function startRound(m) {
     sfx.roar();
   } else if (boss) {
     $('bossName').textContent = `${B.icon} ${B.name}`; $('bossFill').style.width = '100%';
-    if (S.ffa) UI.announce('FINAL ROUND!', `Free-for-all! Bonk Goobers AND ${B.name} for score. Most score wins it all.`, 6000);
+    if (S.ffa) UI.announce('FINAL ROUND!', `Free-for-all! Bonk Goobers AND ${S.giants > 1 ? 'the ' + S.giants + ' giants' : B.name} for score. Most score wins it all.`, 6000);
     else UI.announce('MONSTER ROUND!', `Team up and bonk ${B.name} before time runs out!`, 5000);
     sfx.roar();
   } else {
@@ -545,8 +553,9 @@ const H = {
     if (S.mode === 'horde') { // gremlins pop quietly: no line in the feed for every one of a crowd
       if (o) {
         const T = HORDE[o.type] || HORDE[0];
-        fx.burst(o.x, o.y + o.h * 0.5, o.z, o.type ? 40 : 14, [T.color, T.dark, 0xffffff, 0xffe066], o.type ? 9 : 6, 0.9, 0.13);
+        fx.burst(o.x, o.y + o.h * 0.5, o.z, o.big === 2 ? 120 : o.type ? 40 : 14, [T.color, T.dark, 0xffffff, 0xffe066, o.tint || 0xffffff], o.big === 2 ? 16 : o.type ? 9 : 6, o.big === 2 ? 1.8 : 0.9, o.big === 2 ? 0.2 : 0.13);
         sfx.bonk(volAt(o.x, o.y, o.z) * (o.type ? 0.9 : 0.5));
+        if (o.big === 2) { UI.addFeed(`<b>${esc(nameOf(m.by))}</b> bonked the ${esc(name.replace(/^a /, ''))}!`); sfx.win(); S.shake = Math.min(1, S.shake + 0.5); }
         S.mobs.delete(o.id);
       }
       return;
@@ -589,7 +598,8 @@ const H = {
     else if (m.id !== S.id && A && volAt(o.x, o.y, o.z) > 0.25) UI.addFeed(`${esc(nameOf(m.id))} used ${A.icon} ${esc(A.name)}`);
   },
   // ---- powers: the server tells us what to draw ----
-  show(m) { S.show.clear(); for (const a of m.l) { S.show.set(a[0], { orbs: a[1], aura: a[2], souls: a[3], cls: a[4] }); const p = S.roster.get(a[0]); if (p) p.cls = a[4]; }
+  show(m) { S.show.clear(); for (const a of m.l) { S.show.set(a[0], { orbs: a[1], aura: a[2], souls: a[3], cls: a[4] }); const p = S.roster.get(a[0]);
+      if (p) p.clsIcons = String(a[4] || '').split(',').filter(Boolean).map(c => { const k = c.replace('+', ''); return CLASSES[k] ? CLASSES[k].icon + (c.endsWith('+') ? '⬆️' : '') : ''; }).join(''); }
     const mine = S.show.get(S.id); $('rgSoul').textContent = mine && mine.souls ? `🫙 ${mine.souls}` : ''; },
   zap(m) { // chain lightning: a jagged bolt through each point
     for (let i = 1; i < m.p.length; i++) {
@@ -634,7 +644,8 @@ const H = {
     const s = S.spits.get(m.id); if (s) removeSpit(s);
     fx.burst(m.x, m.y, m.z, 8, [0x5cf2c0, 0x38d9a9, 0xffffff], 4, 0.5, 0.1);
   },
-  wave(m) { S.hw = [m.n, m.total, m.total]; UI.announce(`Wave ${m.n}`, `${m.total} gremlins incoming!`, 2200); sfx.beep(); },
+  wave(m) { S.hw = [m.n, m.total, m.total]; UI.announce(`Wave ${m.n}`, `${m.total} gremlins incoming!` + (m.minis ? ` ⚠️ ${m.minis} mini boss${m.minis > 1 ? 'es' : ''}!` : ''), 2400); sfx.beep(); },
+  mboss(m) { UI.announce('⚠️ MINI BOSS!', m.name.replace(/^MINI BOSS /, ''), 3000); sfx.roar(); UI.addFeed(`⚠️ A <b>${esc(m.name)}</b> has arrived!`); },
   skipv(m) { S.skipN = m.n; S.skipNeed = m.need; },
   bust(m) { // an explosion smashed some bits of the map
     if (!S.world || !S.map) return;
@@ -650,7 +661,7 @@ const H = {
     if (n) sfx.crumble(Math.max(0.1, volAt(x, y, z)));
   },
   kill(m) {
-    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : m.w === -3 ? '💦' : m.w === -4 ? '🧨' : m.w === -6 ? '✨' : '⚡'; // ⚡ laser eyes, 🦷 bite, 💦 spit, 🧨 boomer, ✨ a power
+    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : m.w === -3 ? '💦' : m.w === -4 ? '🧨' : m.w === -6 ? '✨' : m.w === -7 ? '👹' : '⚡'; // ⚡ laser eyes, 🦷 bite, 💦 spit, 🧨 boomer, ✨ a power, 👹 an elite gremlin's fire or shock
     UI.addFeed(m.k === m.v ? `${esc(nameOf(m.v))} bonked themselves 🤦` : `<b>${esc(nameOf(m.k))}</b> ${icon} ${esc(nameOf(m.v))}`);
     if (m.v === S.id) die(m.k, m.w);
     else {
@@ -1090,9 +1101,11 @@ function updateHud(now) {
     }
     UI.hudBoosts(now, me.boosts);
     if (S.mode === 'boss') {
-      let boss = null;
-      for (const o of S.mobs.values()) if (!o.mini) boss = o;
-      const pct = boss ? Math.max(0, Math.round(boss.hp / boss.maxHp * 100)) : (S.mobNames.size ? 0 : 100);
+      let hp = 0, max = 0, n = 0; // every giant in the round shares the bar
+      for (const o of S.mobs.values()) if (!o.mini && !o.horde) { hp += o.hp; max += o.maxHp; n++; }
+      S.giantMax = Math.max(S.giantMax || 0, max);
+      const pct = n ? Math.max(0, Math.round(hp / S.giantMax * 100)) : (S.mobNames.size ? 0 : 100);
+      if (S.giants > 1) { const nm = `👾 ${n} of ${S.giants} giants left`; if ($('bossName').textContent !== nm) $('bossName').textContent = nm; }
       const tally = S.skipNeed ? ` (${S.skipN}/${S.skipNeed})` : '';
       const txt = pct + '|' + (S.rogue ? 'Bonk it for score' : S.skipped ? `You voted to skip${tally}` : `Press K to vote to skip${tally}`);
       if (txt !== S.bossHud) { S.bossHud = txt; $('bossFill').style.width = pct + '%'; $('bossSkip').textContent = txt.split('|')[1]; }

@@ -1,17 +1,17 @@
 // Rogue-like "powers": WHEN something happens, DO something flashy. They are written to feed each other:
 // hits start fires and lightning, bonks set off fireworks, fireworks bonk more things, and so on.
 // Everything here runs on the server. The browser only gets short messages to draw the show.
-import { POWERS, powCount, powMul, bodyStats } from '../shared/rogue.js';
+import { POWERS, powCount, powMul, bodyStats, lv } from '../shared/rogue.js';
 import { hurtMob } from './monsters.js';
 
 const POW_W = -6;             // "gun number" used for damage done by a power (so it cannot trigger hit powers again)
 const r1 = v => Math.round(v * 10) / 10;
 const lvl = (e, k) => {       // how many copies of power k this Goober has (some classes come with one built in)
   const b = e.rg; if (!b) return 0;
-  return powCount(b, k) + ((k === 'burn' && b.cls === 'pyro') || (k === 'showoff' && b.cls === 'wizard') || (k === 'soul' && b.cls === 'reaper') ? 1 : 0);
+  return powCount(b, k) + (k === 'burn' ? lv(b, 'pyro', 0, 1, 2) : k === 'showoff' ? lv(b, 'wizard', 0, 1, 2) : k === 'soul' ? lv(b, 'reaper', 0, 1, 2) : 0);
 };
 const mul = (e, k) => powMul(e.rg, k) * bodyStats(e.rg).dmg;
-const dur = e => e.rg && e.rg.cls === 'pyro' ? 1.5 : 1;
+const dur = e => lv(e.rg, 'pyro', 1, 1.5, 2);
 const isFoe = (G, e, t) => t !== e && t.alive && (t.mob || G.mode === 'pvp' || G.ffa); // may e's powers hurt t?
 const mid = t => t.y + (t.mob ? t.h * 0.5 : 0.9);
 function foesNear(G, e, x, y, z, R, out = []) {
@@ -47,15 +47,15 @@ function setChill(G, api, e, t, ms, now) {
 export function gunMul(e) {
   const b = e.rg; if (!b || (!b.pows.length && !b.cls)) return 1;
   let m = 1, n;
-  if ((n = lvl(e, 'momentum'))) m *= 1 + Math.min(1, (e.spd || 0) / 22) * (0.5 + 0.25 * (n - 1)) * (b.cls === 'speedster' ? 2 : 1);
+  if ((n = lvl(e, 'momentum'))) m *= 1 + Math.min(1, (e.spd || 0) / 22) * (0.5 + 0.25 * (n - 1)) * lv(b, 'speedster', 1, 2, 3);
   if ((n = lvl(e, 'berserk'))) m *= 1 + (1 - Math.max(0, Math.min(1, e.hp / bodyStats(b).maxHp))) * (0.6 + 0.3 * (n - 1));
   if (lvl(e, 'soul')) m *= 1 + 0.05 * (e.souls || 0);
   if ((n = lvl(e, 'hoard'))) m *= 1 + Math.min(0.6 + 0.3 * (n - 1), b.gold / 25 * 0.01 * n);
   return m;
 }
-export const soulCap = e => (8 + 4 * Math.max(0, lvl(e, 'soul') - 1)) * (e.rg && e.rg.cls === 'reaper' ? 2 : 1);
+export const soulCap = e => (8 + 4 * Math.max(0, lvl(e, 'soul') - 1)) * lv(e.rg, 'reaper', 1, 2, 3);
 // what everyone else needs to know to draw this Goober's powers
-export const showOf = e => e.rg ? [e.id, lvl(e, 'orbit'), lvl(e, 'static') ? r1(3 + lvl(e, 'static')) : 0, lvl(e, 'soul') ? (e.souls || 0) : 0, e.rg.cls || ''] : [e.id, 0, 0, 0, ''];
+export const showOf = e => e.rg ? [e.id, lvl(e, 'orbit'), lvl(e, 'static') ? r1(3 + lvl(e, 'static')) : 0, lvl(e, 'soul') ? (e.souls || 0) : 0, (e.rg.cls || '') + (e.rg.clsUp ? '+' : '') + (e.rg.cls2 ? ',' + e.rg.cls2 : '')] : [e.id, 0, 0, 0, ''];
 export const showMsg = G => ({ t: 'show', l: [...G.ents.values()].map(showOf) });
 
 // e hit t with a gun for amt. Returns extra damage to add to this hit (Lucky Seven).
@@ -82,7 +82,7 @@ export function onHit(G, api, e, t, amt, now) {
 export function onBonk(G, api, e, t, now) {
   const b = e.rg; if (!b) return;
   let n;
-  if (b.cls === 'reaper') api.heal(e, 15);
+  const rh = lv(b, 'reaper', 0, 15, 25); if (rh) api.heal(e, rh);
   if (lvl(e, 'soul') && (e.souls || 0) < soulCap(e)) { e.souls = (e.souls || 0) + 1; G.showDirty = true; }
   if (t.burnUntil > now && t.burnBy === e.id) for (const o of foesNear(G, e, t.x, mid(t), t.z, 5)) if (o !== t) setBurn(G, api, e, o, t.burnDps, now); // fire spreads
   if ((n = lvl(e, 'fireworks'))) {
@@ -123,7 +123,7 @@ export function tick(G, api, dt, now) {
     t.slowK = now < (t.chillUntil || 0) ? 0.65 : 1;
     if (!(t.burnUntil > now) || !t.alive) return;
     t.burnAcc += t.burnDps * dt;
-    if (t.burnAcc >= 3) { const by = G.ents.get(t.burnBy), a = t.burnAcc; t.burnAcc = 0; if (by) pdmg(G, api, by, t, a, now); }
+    if (t.burnAcc >= 3) { const by = G.ents.get(t.burnBy), a = t.burnAcc; t.burnAcc = 0; if (by) pdmg(G, api, by, t, a, now); else if (!t.mob) api.damage(t, t.burnBy, a, -7); } // -7: set alight by a gremlin
   };
   for (const t of G.ents.values()) burnStep(t);
   for (const t of G.mobs) burnStep(t);

@@ -4,7 +4,8 @@ import { WEAPONS, MAX_HP } from './constants.js';
 
 export const RG = {
   // classRound = the shop before this round is where everyone picks a class
-  rounds: 7, shopMs: 45000, classRound: 3, startGold: 200, roundGold: 60,
+  rounds: 7, shopMs: 45000, classRound: 3, class2Round: 6, // class2Round: power up your class or add a second one
+  startGold: 200, roundGold: 60,
   price: { gun: 90, wmod: 110, abil: 140, amod: 90, aug: 160, pow: 180, reroll: 25 },
   offers: 6, modsPerGun: 3, modsPerAbility: 3, // slots count DIFFERENT modifiers; getting the same one again stacks it
   cap: { rate: 4, crit: 1, leech: 0.6, speed: 2, cdMin: 0.25 }, // stacking stops here: fire speed x4, 100% lucky, 60% healing, run speed x2, cooldowns never below a quarter
@@ -93,10 +94,24 @@ export const CLASSES = {
   tycoon: { name: 'Tycoon', icon: '💰', desc: '+50% gold, everything in the shop is 20% cheaper, and one extra re-roll every round.' },
   reaper: { name: 'Reaper', icon: '💀', desc: 'Every bonk heals 15 health and fills a Soul Jar (which holds twice as much). +10% of gun damage healed.' },
 };
+// what a class does when it is powered up (the round 6 choice), shown on its card
+export const CLASS_UP = {
+  bruiser: '+70 max health, 25% less damage taken, body powers 90% stronger',
+  speedster: '25% faster, two extra air hops, Momentum counts triple, grapple reloads even faster',
+  pyro: 'Element powers 70% stronger and last twice as long, built-in Hot Shots is stronger',
+  sharp: '+35% gun damage, +20% lucky hits, headshots do 2.5x',
+  wizard: 'Abilities 40% sooner and 45% stronger, a bigger nova on every ability',
+  tycoon: '+90% gold, shop 35% cheaper, two extra re-rolls every round',
+  reaper: 'Bonks heal 25, Soul Jar holds three times as much, 18% of gun damage healed',
+};
+// class level: 0 = not this class, 1 = has it (as first or second class), 2 = has it powered up
+export const cl = (b, k) => !b ? 0 : b.cls === k ? (b.clsUp ? 2 : 1) : b.cls2 === k ? 1 : 0;
+// the number that goes with that level
+export const lv = (b, k, none, one, two) => { const n = cl(b, k); return n === 2 ? two : n === 1 ? one : none; };
 export const powCount = (b, k) => { let n = 0; if (b && b.pows) for (const a of b.pows) if (a === k) n++; return n; };
 // how strong this Goober's power k is: the class bonus for its kind
-export const powMul = (b, k) => { const c = b && b.cls, t = POWERS[k].tag; return (c === 'bruiser' && t === 'body') || (c === 'pyro' && t === 'elem') ? (c === 'pyro' ? 1.4 : 1.5) : 1; };
-export const priceOf = (o, b) => Math.round(RG.price[o.c] * (b && b.cls === 'tycoon' ? 0.8 : 1));
+export const powMul = (b, k) => { const t = POWERS[k].tag; return t === 'body' ? lv(b, 'bruiser', 1, 1.5, 1.9) : t === 'elem' ? lv(b, 'pyro', 1, 1.4, 1.7) : 1; };
+export const priceOf = (o, b) => Math.round(RG.price[o.c] * lv(b, 'tycoon', 1, 0.8, 0.65));
 
 // ---- small permanent bonuses found lying around the map ----
 export const STATS = [
@@ -108,7 +123,7 @@ export const STATS = [
   { key: 'reroll', name: '+1 re-roll', icon: '🎲', color: 0xc65bff, label: '+1 RE-ROLL' }, // not a stat: a token for new offers in the shop
 ];
 
-export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null, pows: [], cls: null });
+export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null, pows: [], cls: null, cls2: null, clsUp: false });
 // how many of augment k this Goober has (they stack)
 export const augCount = (b, k) => { let n = 0; if (b) for (const a of b.augs) if (a === k) n++; return n; };
 // a list like ['rapid', 'rapid', 'lucky'] as [['rapid', 2], ['lucky', 1]] (oldest first)
@@ -126,19 +141,19 @@ export function addMod(list, k, limit) {
 // The Goober's own numbers after augments and map bonuses.
 export function bodyStats(b) {
   if (!b) return { maxHp: MAX_HP, speed: 1, jump: 1, dmg: 1, rate: 1, gold: 1, airJumps: 0, abilCd: 1, taken: 1, head: 1.5, grapple: 1 };
-  const s = b.stats, n = k => augCount(b, k), c = b.cls;
+  const s = b.stats, n = k => augCount(b, k);
   return {
-    maxHp: Math.max(40, MAX_HP + s[0] * 6 + n('tank') * 35 - n('glass') * 25 + (c === 'bruiser' ? 40 : 0)),
-    speed: Math.min(RG.cap.speed, (1 + s[1] * 0.02) * Math.pow(1.12, n('swift')) * (c === 'speedster' ? 1.15 : 1)),
+    maxHp: Math.max(40, MAX_HP + s[0] * 6 + n('tank') * 35 - n('glass') * 25 + lv(b, 'bruiser', 0, 40, 70)),
+    speed: Math.min(RG.cap.speed, (1 + s[1] * 0.02) * Math.pow(1.12, n('swift')) * lv(b, 'speedster', 1, 1.15, 1.25)),
     jump: 1 + s[4] * 0.03,
-    dmg: (1 + s[2] * 0.03) * Math.pow(1.35, n('glass')) * (c === 'sharp' ? 1.2 : 1),
+    dmg: (1 + s[2] * 0.03) * Math.pow(1.35, n('glass')) * lv(b, 'sharp', 1, 1.2, 1.35),
     rate: 1 + s[3] * 0.03,
-    gold: 1 + 0.4 * n('greed') + (c === 'tycoon' ? 0.5 : 0),
-    airJumps: n('hops') + (c === 'speedster' ? 1 : 0),
-    abilCd: Math.pow(0.8, n('ready')) * (c === 'wizard' ? 0.75 : 1),
-    taken: c === 'bruiser' ? 0.85 : 1,        // share of damage that gets through
-    head: c === 'sharp' ? 2 : 1.5,            // headshot multiplier
-    grapple: c === 'speedster' ? 0.5 : 1,     // grapple reload time
+    gold: 1 + 0.4 * n('greed') + lv(b, 'tycoon', 0, 0.5, 0.9),
+    airJumps: n('hops') + lv(b, 'speedster', 0, 1, 2),
+    abilCd: Math.pow(0.8, n('ready')) * lv(b, 'wizard', 1, 0.75, 0.6),
+    taken: lv(b, 'bruiser', 1, 0.85, 0.75),        // share of damage that gets through
+    head: lv(b, 'sharp', 1.5, 2, 2.5),            // headshot multiplier
+    grapple: lv(b, 'speedster', 1, 0.5, 0.3),     // grapple reload time
   };
 }
 
@@ -148,7 +163,7 @@ export function bodyStats(b) {
 export function gunFor(w, b, frenzy) {
   const W = WEAPONS[w];
   if (!b) return W;
-  const m = b.mods[w] || [], st = bodyStats(b), G = { ...W, crit: b.cls === 'sharp' ? 0.1 : 0, leech: 0.1 * augCount(b, 'vamp') + (b.cls === 'reaper' ? 0.1 : 0) };
+  const m = b.mods[w] || [], st = bodyStats(b), G = { ...W, crit: lv(b, 'sharp', 0, 0.1, 0.2), leech: 0.1 * augCount(b, 'vamp') + lv(b, 'reaper', 0, 0.1, 0.18) };
   let dmg = st.dmg, rate = st.rate;
   for (const k of m) {
     if (k === 'rapid') rate *= 1.25;
@@ -168,7 +183,7 @@ export function gunFor(w, b, frenzy) {
 // How strong an ability is and how long until it is ready again, in seconds. Modifiers stack: Mighty x1.4 each, Quick -30% each.
 export function abilityFor(k, b) {
   const A = ABILITIES[k], m = (b && b.amods[k]) || [], n = x => m.filter(y => y === x).length;
-  return { ...A, power: Math.pow(1.4, n('mighty')) * (b && b.cls === 'wizard' ? 1.25 : 1), cd: A.cd * Math.max(RG.cap.cdMin, Math.pow(0.7, n('quick')) * bodyStats(b).abilCd), heal: 15 * n('soothing') };
+  return { ...A, power: Math.pow(1.4, n('mighty')) * lv(b, 'wizard', 1, 1.25, 1.45), cd: A.cd * Math.max(RG.cap.cdMin, Math.pow(0.7, n('quick')) * bodyStats(b).abilCd), heal: 15 * n('soothing') };
 }
 
 // What a shop offer is: { c: 'gun' | 'wmod' | 'abil' | 'amod' | 'aug' | 'pow', k: key or gun number }

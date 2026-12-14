@@ -44,8 +44,11 @@ function bossHp(G) {
 
 const roadC = (G, i) => -G.map.half + ROAD / 2 + i * (PLOT + ROAD);
 
-export function spawnBoss(G) {
-  const m = makeMob(G, Math.floor(Math.random() * MONSTERS.length), false);
+// notKinds: giants already in this round, so a second one is a different beast and starts somewhere else
+export function spawnBoss(G, notKinds = []) {
+  let kind = Math.floor(Math.random() * MONSTERS.length);
+  for (let k = 0; k < 12 && notKinds.includes(kind); k++) kind = Math.floor(Math.random() * MONSTERS.length);
+  const m = makeMob(G, kind, false);
   const N = SIZES[G.map.size] || 3;
   // start at the street corner farthest from where the players are
   let bd = -1;
@@ -53,6 +56,7 @@ export function spawnBoss(G) {
     const x = roadC(G, i), z = roadC(G, j);
     let d = 1e9;
     for (const e of G.ents.values()) d = Math.min(d, Math.hypot(e.x - x, e.z - z));
+    for (const o of G.mobs) if (!o.mini && o.horde === undefined) d = Math.min(d, Math.hypot(o.x - x, o.z - z)); // and away from other giants
     d += Math.random() * 6;
     if (d > bd) { bd = d; m.ni = i; m.nj = j; }
   }
@@ -87,7 +91,7 @@ export function hurtMob(G, m, byId, amt, w, api) {
   if (!m.alive || G.phase !== 'playing') return;
   // each gun has a job: rockets and grenades hurt giants more, the shotgun shreds minis
   const horde = m.horde !== undefined;
-  if (horde) { /* gremlins take plain damage */ } else if (!m.mini && (w === 2 || w === 3)) amt *= 1.5; else if (m.mini && w === 1) amt *= 2;
+  if (horde) { amt *= m.armor || 1; m.hurtAt = Date.now(); } // gremlins take plain damage (Armoured elites take half) else if (!m.mini && (w === 2 || w === 3)) amt *= 1.5; else if (m.mini && w === 1) amt *= 2;
   const by = G.ents.get(byId);
   if (by && w >= 0 && api.preHit) amt = api.preHit(by, m, amt); // rogue-like powers that ride on gun hits
   if (!m.alive) return;

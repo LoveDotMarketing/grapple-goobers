@@ -156,7 +156,7 @@ export function renderLobby(S) {
 
 // ---------------- scoreboards + HUD ----------------
 export function scoreTable(S, winners = [], final = false) {
-  const row = (p, cells) => `<tr class="${p.id === S.id ? 'me' : ''} ${winners.includes(p.id) ? 'win' : ''}"><td>${p.bot ? '🤖 ' : ''}${S.rogue && p.cls && CLS_ICON[p.cls] ? CLS_ICON[p.cls] + ' ' : ''}${esc(p.name)}</td>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
+  const row = (p, cells) => `<tr class="${p.id === S.id ? 'me' : ''} ${winners.includes(p.id) ? 'win' : ''}"><td>${p.bot ? '🤖 ' : ''}${S.rogue && p.clsIcons ? p.clsIcons + ' ' : ''}${esc(p.name)}</td>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
   if (S.rogue) { // rogue-like: score decides everything
     const list = [...S.roster.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
     return `<table class="sc"><tr><th>Goober</th><th>⭐ Score</th><th>Bonks this round</th><th>Oopsies</th><th>🪙 Gold</th></tr>` +

@@ -188,3 +188,5 @@ table.sc tr.win td:first-child::after { content: " 👑"; }
 #shopClass { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; } #shopClass .offer { min-height: 0; padding: 6px; background: #fff; } #shopClass .offer small { font-size: 11px; }
 #rgPows { display: flex; gap: 3px; flex-wrap: wrap; max-width: 260px; justify-content: flex-end; font-size: 20px; } #rgPows span { position: relative; } #rgPows b { font-size: 11px; position: absolute; right: -3px; bottom: -4px; }
 #rgSoul { color: #e5b3ff; }
+
+#shopClass .offer.up { background: #fff3bf; outline: 3px solid #f59f00; }
