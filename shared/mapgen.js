@@ -5,7 +5,7 @@
 import { RNG } from './rng.js';
 import { SIZES } from './constants.js';
 
-export const PLOT = 26, ROAD = 8, SLAB = 0.16, FLOOR = 0.2, STORY = 3.6, GEN_VERSION = 1;
+export const PLOT = 26, ROAD = 8, SLAB = 0.16, FLOOR = 0.2, STORY = 3.6, GEN_VERSION = 2;
 
 const THEMES = [
   { name: 'Candy Day', skyTop: 0x3f9dff, skyBot: 0xcfeaff, road: 0x5b6170, line: 0xffe066, walk: 0xd9d4c8, grass: 0x6fd36b, hill: 0x58c257, floor: 0xc9a27a,
@@ -450,6 +450,102 @@ export function generateMap(seed, size) {
     for (let k = 0; k < 3; k++) lowWall(cx + R.f(6.5, 9.5), cz - 6 + k * 6 + R.f(-1, 1), R.chance(0.5), R.f(2.6, 4), c);
   }
 
+  // ---------- tall things (lots of up and down) ----------
+  // A very tall pillar with a spiral of ledges all the way up. Each ledge is one hop above the last.
+  function pSpire(P) {
+    const s = 2.2, n = R.i(16, 24), H = 1.2 + n * 1.25, c = R.pick(T.walls), c2 = shade(c, 0.75), cx = P.cx, cz = P.cz;
+    B(cx - s, SLAB, cz - s, cx + s, H, cz + s, c);
+    for (let y = 6; y < H - 1; y += 6) B(cx - s - 0.12, y, cz - s - 0.12, cx + s + 0.12, y + 0.35, cz + s + 0.12, T.trim, 1); // bands
+    const ring = [[1, -0.5], [1, 0.5], [0.5, 1], [-0.5, 1], [-1, 0.5], [-1, -0.5], [-0.5, -1], [0.5, -1]], dir = R.chance(0.5) ? 1 : -1;
+    for (let k = 0; k < n; k++) {
+      const [ox, oz] = ring[((k * dir) % 8 + 8) % 8], y = 1.2 + k * 1.25;
+      const lx = Math.abs(ox) === 1 ? cx + ox * (s + 0.95) : cx + ox * s, lz = Math.abs(oz) === 1 ? cz + oz * (s + 0.95) : cz + oz * s;
+      const hx = Math.abs(ox) === 1 ? 0.95 : s / 2, hz = Math.abs(oz) === 1 ? 0.95 : s / 2;
+      B(lx - hx, y - 0.3, lz - hz, lx + hx, y, lz + hz, k % 2 ? c2 : T.trim);
+      if (k === Math.floor(n / 2)) boost(lx, y + 0.35, lz);
+    }
+    B(cx - 0.12, H, cz - 0.12, cx + 0.12, H + 4, cz + 0.12, T.dark); B(cx - 0.3, H + 4, cz - 0.3, cx + 0.3, H + 4.5, cz + 0.3, 0xff5a5a, 3); // beacon
+    gun(cx + 1.2, H + 0.15, cz + 1.2, R.pick([2, 3, 4]));
+    for (const [dx, dz] of [[-8, -8], [8, 8], [-8, 7], [7, -8]]) { if (R.chance(0.5)) tree(cx + dx, cz + dz); else crate(cx + dx, cz + dz, SLAB, R.f(1, 1.3)); }
+  }
+
+  // A stepped pyramid you can hop up, with a little temple on top.
+  function pZiggurat(P) {
+    const tiers = R.i(4, 6), th = 1.3, shrink = 9.2 / tiers, c = R.pick(T.walls), cx = P.cx, cz = P.cz;
+    let h = 10.6;
+    for (let t = 0; t < tiers; t++, h -= shrink) B(cx - h, t ? t * th : SLAB, cz - h, cx + h, (t + 1) * th, cz + h, t % 2 ? shade(c, 0.8) : c);
+    h += shrink; const top = tiers * th, q = Math.min(h - 0.5, 2.2);
+    for (const dx of [-q, q - 0.35]) for (const dz of [-q, q - 0.35]) B(cx + dx, top, cz + dz, cx + dx + 0.35, top + 3, cz + dz + 0.35, T.trim);
+    B(cx - q - 0.3, top + 3, cz - q - 0.3, cx + q + 0.3, top + 3.35, cz + q + 0.3, T.roof);
+    gun(cx, top + 0.15, cz, R.pick([2, 3]));
+    boost(cx, top + 3.7, cz);
+    for (const sx of [-1, 1]) B(cx + sx * 9.6 - 0.5, th, cz - 0.5, cx + sx * 9.6 + 0.5, th + 1.6, cz + 0.5, 0xffd23f, 2); // glowing corner stones
+  }
+
+  // Floating islands that climb in a spiral to a big one in the middle.
+  function pIsles(P) {
+    const n = R.i(8, 11), a0 = R.f(0, Math.PI * 2), dir = R.chance(0.5) ? 1 : -1, rad = 8.1, cx = P.cx, cz = P.cz;
+    const isle = (x, z, y, half, treeOn) => {
+      B(x - half, y - 0.25, z - half, x + half, y, z + half, T.grass);
+      B(x - half + 0.25, y - 0.8, z - half + 0.25, x + half - 0.25, y - 0.25, z + half - 0.25, 0x8d6e63);
+      B(x - half * 0.5, y - 1.5, z - half * 0.5, x + half * 0.5, y - 0.8, z + half * 0.5, 0x6d4c41, 1);
+      if (treeOn) { const th = R.f(1.4, 2.2); B(x - 0.18, y, z - 0.18, x + 0.18, y + th, z + 0.18, 0x8a5a3c); props.push({ t: R.chance(0.5) ? 'cone' : 'ball', x: r3(x), y: r3(y + th), z: r3(z), s: r3(R.f(1.3, 2)), c: R.pick(T.leaf) }); }
+    };
+    let y = 0;
+    for (let k = 0; k < n; k++) {
+      const a = a0 + dir * k * 0.7; y = 1.25 + k * 1.3;
+      const x = cx + Math.cos(a) * rad, z = cz + Math.sin(a) * rad;
+      isle(x, z, y, R.f(1.7, 2.1), false);
+      if (k === Math.floor(n / 2)) boost(x, y + 0.35, z);
+    }
+    const top = y + 1.3;
+    isle(cx, cz, top, 3.6, true);
+    gun(cx + 1.6, top + 0.15, cz - 1.4, R.pick([2, 3, 4]));
+    for (let k = 0; k < 3; k++) { const a = R.f(0, Math.PI * 2); tree(cx + Math.cos(a) * 4.5, cz + Math.sin(a) * 4.5); }
+  }
+
+  // A half-built tower: open floors, zig-zag stairs, and a crane arm sticking out over the street.
+  function pScaffold(P) {
+    const x0 = P.cx - 9.5, x1 = P.cx + 9.5, z0 = P.cz - 7.5, z1 = P.cz + 7.5, F = R.i(3, 5), fh = 3.4, c = 0xb0b7c0, deck = R.pick(T.walls);
+    const top = SLAB + F * fh;
+    for (const x of [x0, P.cx - 0.2, x1 - 0.4]) for (const z of [z0, z1 - 0.4]) B(x, SLAB, z, x + 0.4, top + 1.1, z + 0.4, T.dark);
+    for (let f = 1; f <= F; f++) {
+      const y = SLAB + f * fh, far = f % 2 === 1, za = far ? z1 - 2.6 : z0 + 0.9, sx = far ? x0 + 2 : x1 - 2, d = far ? 1 : -1;
+      const end = stairs('x', za, za + 1.7, sx, d, y - fh, fh, shade(deck, 0.8), false);
+      const hx0 = Math.min(sx, end) - 0.1, hx1 = Math.max(sx, end) + 0.1;
+      slab(x0, z0, x1, z1, y - 0.25, y, f % 2 ? deck : shade(deck, 1.15), { x0: hx0, x1: hx1, z0: za - 0.1, z1: za + 1.8 });
+      if (R.chance(0.7)) B(x0, y, z0, x0 + 0.2, y + 1, z0 + R.f(5, 12), c);
+      if (R.chance(0.7)) B(x1 - 0.2, y, z1 - R.f(5, 12), x1, y + 1, z1, c);
+      if (f < F && R.chance(0.6)) crate(R.f(x0 + 2, x1 - 2), P.cz + R.f(-1.5, 1.5), y, R.f(0.9, 1.3));
+      if (f === 1) gun(P.cx, y + 0.15, P.cz - 3.6, 1);
+    }
+    gun(P.cx - 3, top + 0.15, P.cz, R.pick([2, 3, 4]));
+    // crane: a mast on the top deck and a long arm reaching out over the road, with a platform hanging from it
+    const mx = P.cx + 5, mz = P.cz, arm = top + 6, side = R.chance(0.5) ? 1 : -1, reach = 17;
+    B(mx - 0.3, top, mz - 0.3, mx + 0.3, arm + 0.5, mz + 0.3, 0xffca3a);
+    B(mx - 0.4, arm, Math.min(mz - 4 * side, mz + reach * side), mx + 0.4, arm + 0.5, Math.max(mz - 4 * side, mz + reach * side), 0xffca3a);
+    const hz = mz + (reach - 1.5) * side;
+    B(mx - 0.06, arm - 4.2, hz - 0.06, mx + 0.06, arm, hz + 0.06, T.dark, 1);
+    B(mx - 1.5, arm - 4.5, hz - 1.5, mx + 1.5, arm - 4.2, hz + 1.5, T.trim);
+    boost(mx, arm - 3.85, hz);
+  }
+
+  // Two steep hills with a plank bridge between their tops.
+  function pMesa(P) {
+    const flip = R.chance(0.5) ? 1 : -1, d = 5.6, ha = R.f(8, 12), hb = R.f(7, 11), r = 7.2;
+    const ax = P.cx - d, az = P.cz - d * flip, bx = P.cx + d, bz = P.cz + d * flip;
+    hills.push({ x: r3(ax), z: r3(az), r: r3(r), h: r3(ha) }, { x: r3(bx), z: r3(bz), r: r3(r), h: r3(hb) });
+    const y = Math.min(ha, hb) - 0.6, steps = 9;
+    for (let k = 0; k <= steps; k++) { // planks, leaning a little so it reads as a rope bridge
+      const t = k / steps, x = ax + (bx - ax) * t, z = az + (bz - az) * t, sag = Math.sin(t * Math.PI) * 0.5;
+      B(x - 1.0, y - sag - 0.2, z - 1.0, x + 1.0, y - sag, z + 1.0, k % 2 ? WOOD : shade(WOOD, 1.2));
+    }
+    B(ax - 0.9, ha - 0.5, az - 0.9, ax + 0.9, ha + 0.05, az + 0.9, T.trim); B(bx - 0.9, hb - 0.5, bz - 0.9, bx + 0.9, hb + 0.05, bz + 0.9, T.trim);
+    gun(ax, ha + 0.2, az, R.pick([2, 3])); gun(bx, hb + 0.2, bz, R.pick([1, 4]));
+    boost((ax + bx) / 2, y - 0.5 + 0.35, (az + bz) / 2);
+    for (let k = 0; k < 4; k++) { const a = R.f(0, Math.PI * 2), q = R.f(3, 6); tree((k % 2 ? ax : bx) + Math.cos(a) * q, (k % 2 ? az : bz) + Math.sin(a) * q); }
+  }
+
   // ---------- city layout ----------
   const plotMin = i => -half + ROAD + i * (PLOT + ROAD);
   const roadC = i => -half + ROAD / 2 + i * (PLOT + ROAD);
@@ -492,14 +588,17 @@ export function generateMap(seed, size) {
 
   const kinds = []; let bag = [];
   for (let k = 0; k < N * N; k++) {
-    if (!bag.length) bag = R.shuffle(['house', 'house', 'warehouse', 'tower', 'hill', 'park', 'backrooms', 'weird', 'plaza']);
+    if (!bag.length) bag = R.shuffle(['house', 'house', 'warehouse', 'tower', 'hill', 'park', 'backrooms', 'weird', 'plaza', 'spire', 'ziggurat', 'isles', 'scaffold', 'mesa']);
     kinds.push(bag.pop());
   }
   if (!kinds.some(k => k === 'house' || k === 'warehouse')) kinds[0] = 'house';
   if (!kinds.some(k => k === 'weird' || k === 'backrooms')) kinds[kinds.length - 1] = 'weird';
+  const TALL = ['spire', 'isles', 'scaffold', 'mesa', 'ziggurat', 'tower'];
+  if (!kinds.some(k => TALL.includes(k))) kinds[kinds.length > 2 ? 1 : 0] = R.pick(['spire', 'isles', 'scaffold']); // every map gets at least one really tall thing
 
-  const GEN = { house: pHouse, warehouse: pWarehouse, tower: pTower, hill: pHill, park: pPark, backrooms: pBackrooms, weird: pWeird, plaza: pPlaza };
-  const INNER = { house: T.grass, warehouse: 0x9aa0a8, tower: shade(T.walk, 0.85), hill: T.grass, park: T.grass, backrooms: 0xc9b458, weird: shade(R.pick(T.walls), 0.8), plaza: 0xcfc6b8 };
+  const GEN = { house: pHouse, warehouse: pWarehouse, tower: pTower, hill: pHill, park: pPark, backrooms: pBackrooms, weird: pWeird, plaza: pPlaza, spire: pSpire, ziggurat: pZiggurat, isles: pIsles, scaffold: pScaffold, mesa: pMesa };
+  const INNER = { house: T.grass, warehouse: 0x9aa0a8, tower: shade(T.walk, 0.85), hill: T.grass, park: T.grass, backrooms: 0xc9b458, weird: shade(R.pick(T.walls), 0.8), plaza: 0xcfc6b8,
+    spire: shade(T.walk, 0.85), ziggurat: 0xd9c9a3, isles: T.grass, scaffold: 0x9aa0a8, mesa: T.grass };
   let k = 0;
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x0 = plotMin(i), z0 = plotMin(j), P = { x0, z0, x1: x0 + PLOT, z1: z0 + PLOT, cx: x0 + PLOT / 2, cz: z0 + PLOT / 2 };
@@ -512,6 +611,35 @@ export function generateMap(seed, size) {
     }
     GEN[kind](P);
   }
+
+  // ---------- the sky layer: walkways and floating pads high above the streets ----------
+  // Long skyways run the whole length of a street, with floating pads at the crossroads to hop between them.
+  const lanes = R.shuffle([...Array(N + 1).keys()]).slice(0, Math.max(1, Math.round((N + 1) * 0.5)));
+  const skyC = R.pick(T.walls);
+  lanes.forEach((i, n) => {
+    const c = roadC(i), y = R.pick([12.5, 15.5, 18.5]) + n * 0.01, vert = R.chance(0.5), from = -half + 3, to = half - 3;
+    const gapAt = R.f(-half * 0.4, half * 0.4); // one gap to jump or zip across
+    for (const [a, b] of [[from, gapAt - 2.2], [gapAt + 2.2, to]]) { if (vert) B(c - 0.9, y - 0.3, a, c + 0.9, y, b, skyC); else B(a, y - 0.3, c - 0.9, b, y, c + 0.9, skyC); }
+    for (let j = 0; j < N; j++) { // thin pylons on the pavement hold it up
+      const m = plotMin(j) + PLOT / 2 + R.f(-3, 3), off = ROAD / 2 + 0.75, side = j % 2 ? 1 : -1;
+      if (Math.abs(m - gapAt) < 3) continue;
+      if (vert) { B(c + side * off - 0.2, 0.15, m - 0.2, c + side * off + 0.2, y - 0.3, m + 0.2, T.dark); B(Math.min(c, c + side * off), y - 0.6, m - 0.2, Math.max(c, c + side * off), y - 0.3, m + 0.2, T.dark, 1); }
+      else { B(m - 0.2, 0.15, c + side * off - 0.2, m + 0.2, y - 0.3, c + side * off + 0.2, T.dark); B(m - 0.2, y - 0.6, Math.min(c, c + side * off), m + 0.2, y - 0.3, Math.max(c, c + side * off), T.dark, 1); }
+    }
+    const bq = R.f(from + 6, to - 6); if (Math.abs(bq - gapAt) > 4) { if (vert) boost(c, y + 0.35, bq); else boost(bq, y + 0.35, c); }
+  });
+  for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+    if (!R.chance(0.45)) continue;
+    const x = roadC(i), z = roadC(j), y = R.pick([7, 9.5, 21.5, 24.5]), h = R.f(1.6, 2.4); // below or above the skyways, never in them
+    B(x - h, y - 0.35, z - h, x + h, y, z + h, T.trim);
+    B(x - h * 0.6, y - 0.9, z - h * 0.6, x + h * 0.6, y - 0.35, z + h * 0.6, shade(skyC, 0.8), 1);
+    if (R.chance(0.5)) boost(x, y + 0.35, z); else if (R.chance(0.35)) gun(x, y + 0.15, z, R.pick([1, 2, 3, 4]));
+  }
+
+  // Safety net: with this many random things stacked up, now and then something ends up hanging right over a pickup.
+  // Drop any pickup a Goober could not stand at.
+  const roomAt = g => !boxes.some(b => !(b.f & 1) && g.x + 0.4 > b.x0 && g.x - 0.4 < b.x1 && g.z + 0.4 > b.z0 && g.z - 0.4 < b.z1 && g.y + 1.85 > b.y0 && g.y + 0.05 < b.y1);
+  for (const list of [gunSpots, boostSpots]) for (let i = list.length - 1; i >= 0; i--) if (!roomAt(list[i])) list.splice(i, 1);
 
   return { v: GEN_VERSION, seed, size, name, half, theme: T, kinds, boxes, hills, props, spawns, gunSpots, boostSpots };
 }
