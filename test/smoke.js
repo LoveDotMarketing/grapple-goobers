@@ -31,7 +31,7 @@ for (const size of ['small', 'medium', 'large']) {
       if (i % 120 === 60) { const h = world.raycast(p.x, p.y + EYE, p.z, Math.cos(ang) * 0.8, 0.6, Math.sin(ang) * 0.8, 60); if (h) { p.grapple = { x: h.x, y: h.y, z: h.z }; p.grappleT = 0; } }
       if (i % 120 === 110) p.grapple = null;
       stepPlayer(world, p, { wx: Math.cos(ang), wz: Math.sin(ang), jump: i % 40 === 0, speed: 1, jumpMul: 1, grav: 1, hang: true }, 1 / 60);
-      if (![p.x, p.y, p.z].every(Number.isFinite) || p.y < -0.01) { bad(`seed ${seed} ${size}: player position went wrong (${p.x},${p.y},${p.z})`); break; }
+      if (![p.x, p.y, p.z].every(Number.isFinite) || p.y < (map.bed || 0) - 0.01) { bad(`seed ${seed} ${size}: player position went wrong (${p.x},${p.y},${p.z})`); break; }
       if (!p.grapple && world.hit(p.x, p.y, p.z) >= 0) { bad(`seed ${seed} ${size}: player ended up inside a wall`); break; }
     }
 

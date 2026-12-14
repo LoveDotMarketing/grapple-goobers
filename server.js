@@ -7,7 +7,8 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { generateMap } from './shared/mapgen.js';
-import { World, stepProjectile, rayBox, PR, PH, EYE, DUCK_H } from './shared/physics.js';
+import { World, stepProjectile, rayBox, PR, PH, EYE, DUCK_H, F_DECO, F_GONE, F_SAFE } from './shared/physics.js';
+import { initDestruct, carve, crater, chip, flushDestruct } from './server/destruct.js';
 import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
 import { NavGrid, initBot, updateBot, botHurt, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
@@ -38,7 +39,8 @@ function testBuild(e) {
 }
 if (process.env.TEST_LETTER_MS) { RG.letterEvery = Number(process.env.TEST_LETTER_MS); RG.letterFirst = 500; }
 const TEST_RG_POWS = (process.env.TEST_RG_POWS || '').split(',').filter(Boolean); // for testing: human players start with these powers           // for testing: give round 1 a twist ('bonus' or 'minis')
-const BREAK_REACH = 2.3;                               // an explosion breaks things this close to it (metres)
+// how big a hole a blast of radius r makes (half its width, metres); demolition = 1 + 0.5 per Demolisher augment
+const holeSize = (r, demo = 1) => Math.min(6, Math.max(0.7, r * 0.34)) * demo;
 fs.mkdirSync(MAPS, { recursive: true });
 
 // ---------------- static files ----------------
@@ -173,6 +175,8 @@ function placeAtSpawn(e) {
   }).sort((a, b) => b.m - a.m);
   const s = scored[rand(Math.min(3, scored.length))].s;
   e.x = s.x; e.y = s.y; e.z = s.z; e.yaw = Math.atan2(s.x, s.z);
+  const h = G.world.raycast(s.x, s.y + 2.6, s.z, 0, -1, 0, 2.6); // rubble on the spot: stand on it
+  if (h) e.y = h.y + 0.02;
 }
 const spawnMsg = e => ({ t: 'spawn', id: e.id, x: e.x, y: e.y, z: e.z, yaw: e.yaw, inv: e.inv, cur: e.cur });
 
@@ -228,7 +232,7 @@ function buildPickups() {
   for (const b of bs) G.pickups.push({ k: 'b', t: rand(3), x: b.x, y: b.y, z: b.z, on: true, at: 0 });
   if (G.rogue) { // B-O-N-K letters: two empty slots that the letter timer fills in, up on roofs and other high places
     G.letterSpots = letterSpots(m); G.letterAt = Date.now() + 4000 + RG.letterFirst;
-    for (let i = 0; i < 2; i++) G.pickups.push({ k: 'l', t: 0, x: 0, y: -50, z: 0, on: false, at: Infinity, until: 0 });
+    for (let i = 0; i < 2; i++) G.pickups.push({ k: 'l', t: 0, x: 0, y: -50, z: 0, on: false, at: Infinity, until: 0, guard: -1 });
   }
   if (G.rogue) { // gamble machines: two of each kind, spread out, on spots no boost or gun is using
     const taken = m.gunSpots.concat(bs), spots = [];
@@ -248,9 +252,9 @@ function buildPickups() {
 // Where B-O-N-K letters can appear: their own pool of spots, up high. Flat tops of solid things at least 4 m up with room to stand.
 function letterSpots(m) {
   const out = [], lim = m.half - 2;
-  const free = (x, y, z) => !m.boxes.some(b => !(b.f & 1) && x + 0.4 > b.x0 && x - 0.4 < b.x1 && z + 0.4 > b.z0 && z - 0.4 < b.z1 && y + 1.9 > b.y0 && y + 0.05 < b.y1);
+  const free = (x, y, z) => !m.boxes.some(b => !(b.f & (F_DECO | F_GONE)) && x + 0.4 > b.x0 && x - 0.4 < b.x1 && z + 0.4 > b.z0 && z - 0.4 < b.z1 && y + 1.9 > b.y0 && y + 0.05 < b.y1);
   for (const b of m.boxes) {
-    if ((b.f & 1) || b.y1 < 4 || b.y1 > 45 || b.x1 - b.x0 < 1.6 || b.z1 - b.z0 < 1.6) continue;
+    if ((b.f & (F_DECO | F_GONE)) || b.y1 < 4 || b.y1 > 45 || b.x1 - b.x0 < 1.6 || b.z1 - b.z0 < 1.6) continue;
     const x = (b.x0 + b.x1) / 2, z = (b.z0 + b.z1) / 2;
     if (Math.abs(x) > lim || Math.abs(z) > lim || !free(x, b.y1, z)) continue;
     out.push({ x, y: b.y1 + 0.15, z });
@@ -258,13 +262,21 @@ function letterSpots(m) {
   return out.length >= 4 ? out : m.spawns.map(s => ({ x: s.x, y: s.y + 0.15, z: s.z }));
 }
 // Every so often a letter appears at one of those spots (two at most). A letter nobody fetches hops to a new spot every 30 seconds.
+// while a letter sits somewhere, what it stands on cannot be broken
+function guardUnder(p, on) {
+  const B = G.map.boxes;
+  if (p.guard >= 0 && B[p.guard]) { B[p.guard].f &= ~F_SAFE; p.guard = -1; }
+  if (!on) return;
+  const h = G.world.raycast(p.x, p.y + 0.3, p.z, 0, -1, 0, 3), i = h && h.s >= 0 ? G.world.idx[h.s] : -1;
+  if (i >= 0 && !(B[i].f & F_SAFE)) { B[i].f |= F_SAFE; p.guard = i; }
+}
 function letterTick(now) {
   const slots = G.pickups.map((p, i) => [p, i]).filter(([p]) => p.k === 'l');
   const okSpot = sp => G.world.hit(sp.x, sp.y + 0.05, sp.z) < 0 && !!G.world.raycast(sp.x, sp.y + 0.3, sp.z, 0, -1, 0, 3); // not blown up or blocked since the round began
   const freshSpot = p => { for (let k = 0; k < 8; k++) { const sp = G.letterSpots[rand(G.letterSpots.length)]; if (okSpot(sp) && Math.hypot(sp.x - p.x, sp.z - p.z) > 8) return sp; } return null; };
   for (const [p, i] of slots) if (p.on && now >= p.until) { // time to move
     const sp = freshSpot(p); p.until = now + RG.letterMove;
-    if (sp) { p.x = sp.x; p.y = sp.y; p.z = sp.z; cast({ t: 'pon', i, k: p.t, x: r2(p.x), y: r2(p.y), z: r2(p.z), mv: 1 }); }
+    if (sp) { p.x = sp.x; p.y = sp.y; p.z = sp.z; guardUnder(p, true); cast({ t: 'pon', i, k: p.t, x: r2(p.x), y: r2(p.y), z: r2(p.z), mv: 1 }); }
   }
   if (now < G.letterAt) return;
   G.letterAt = now + RG.letterEvery;
@@ -274,7 +286,7 @@ function letterTick(now) {
   // a letter somebody still needs, if there is one
   let need = 0; for (const h of humans()) if (h.rg && !h.rg.bonk) need |= ~h.rg.letters & 15;
   const opts = [0, 1, 2, 3].filter(l => need & (1 << l));
-  p.t = opts.length ? opts[rand(opts.length)] : rand(4); p.x = sp.x; p.y = sp.y; p.z = sp.z; p.on = true; p.until = now + RG.letterMove;
+  p.t = opts.length ? opts[rand(opts.length)] : rand(4); p.x = sp.x; p.y = sp.y; p.z = sp.z; p.on = true; p.until = now + RG.letterMove; guardUnder(p, true);
   cast({ t: 'pon', i, k: p.t, x: r2(p.x), y: r2(p.y), z: r2(p.z) });
 }
 function roundMsg(e) {
@@ -328,15 +340,9 @@ function nextRound() {
     const size = SIZES[s.size] ? s.size : ['small', 'medium', 'large'][rand(3)];
     map = generateMap((Math.random() * 4294967296) >>> 0, size);
   }
+  G.mapJson = JSON.stringify(map); // the map as it was before anything got broken (this is what "save this map" keeps)
   G.map = map; G.world = new World(map); G.nav = new NavGrid(G.world);
-  // which boxes an explosion can break: small solid bits (wall pieces, crates, cars, stairs, beams), not the ground or big slabs
-  G.gone = []; G.navDirty = 0;
-  G.breakable = [];
-  map.boxes.forEach((b, i) => {
-    if (b.f & 1) return;
-    const w = b.x1 - b.x0, h = b.y1 - b.y0, d = b.z1 - b.z0;
-    if (b.y1 > 0.45 && Math.max(w, d) <= 10 && h <= 5 && w * h * d <= 40) G.breakable.push(i);
-  });
+  G.gone = []; G.navArea = null; G.navAt = 0;
   if (s.guns === 'roulette' && !G.rogue) { let g; do { g = rand(GUN_COUNT); } while (g === G.roundGun); G.roundGun = g; } else G.roundGun = -1;
   // every 3rd round is a monster round; the round after one gets a twist that depends on how it went
   G.mode = s.monsters && G.round % BOSS_EVERY === 0 ? 'boss' : 'pvp';
@@ -353,6 +359,8 @@ function nextRound() {
   if (TEST_FX && G.round === 1 && G.mode === 'pvp') G.fx = TEST_FX;
   G.mobs = []; G.bossRes = null; G.skips = new Set();
   buildPickups();
+  // the map can be broken now; what collectibles stand on (and where letters turn up) cannot
+  initDestruct(G, G.pickups.filter(p => p.y > -40 && !p.drop).map(p => ({ x: p.x, y: p.y, z: p.z })));
   G.projs = []; G.votes = new Map();
   const now = Date.now();
   G.warmUntil = now + 4000; G.endsAt = G.warmUntil + s.minutes * 60000;
@@ -428,7 +436,7 @@ function finishVote() {
     if (yes > no && !full) {
       try {
         const id = Date.now().toString(36) + rand(1296).toString(36);
-        const rec = { id, name: G.map.name, size: G.map.size, savedAt: Date.now(), map: G.map };
+        const rec = { id, name: G.map.name, size: G.map.size, savedAt: Date.now(), map: JSON.parse(G.mapJson) };
         fs.writeFileSync(path.join(MAPS, id + '.json'), JSON.stringify(rec));
         SAVED.push({ id, name: rec.name, size: rec.size, at: rec.savedAt });
         saved = true;
@@ -522,14 +530,8 @@ function explode(p) {
   const W0 = WEAPONS[p.w], lucky = p.crit && Math.random() < p.crit ? 2 : 1;
   const W = { radius: p.radius || W0.radius, dmg: (p.dmg || W0.dmg) * lucky };
   cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: r2(W.radius), lucky: lucky > 1 ? 1 : undefined });
-  // smash whatever small bits of the map are right next to the blast
-  const bust = [], B = G.map.boxes;
-  for (const i of G.breakable) {
-    const b = B[i];
-    const cx = Math.max(b.x0, Math.min(b.x1, p.x)), cy = Math.max(b.y0, Math.min(b.y1, p.y)), cz = Math.max(b.z0, Math.min(b.z1, p.z));
-    if (Math.hypot(cx - p.x, cy - p.y, cz - p.z) < BREAK_REACH && G.world.removeBox(i)) bust.push(i);
-  }
-  if (bust.length) { G.gone.push(...bust); G.navDirty = Date.now(); cast({ t: 'bust', i: bust }); }
+  // blow a crater in whatever is there (the bigger the blast, the bigger the hole)
+  blastHole(p.x, p.y, p.z, W.radius, p.by, p.crater);
   const owner = G.ents.get(p.by); // a bot's rockets and grenades hit as softly as its difficulty says
   const botMul = owner && owner.bot ? (SKILLS[G.settings.skill] || SKILLS.normal).dmg : 1;
   for (const e of [...G.ents.values()]) {
@@ -607,12 +609,40 @@ function botFire(b, sk, now) {
       if (t >= 0 && t < tb) { tb = t; he = m; }
     }
     ends.push([r2(ox + d[0] * tb), r2(oy + d[1] * tb), r2(oz + d[2] * tb)]);
+    if (!he && wall && wall.t < W.range) chip(G, wall.x + d[0] * 0.08, wall.y + d[1] * 0.08, wall.z + d[2] * 0.08, W.dmg * sk.dmg);
     if (he) hits.set(he, (hits.get(he) || 0) + W.dmg * sk.dmg * (W.crit && Math.random() < W.crit ? 2 : 1));
   }
   cast({ t: 'shot', id: b.id, w: b.cur, o: [r2(ox), r2(oy), r2(oz)], e: ends });
   for (const [e, d] of hits) { if (e.mob) hurtMob(G, e, b.id, d, b.cur, mobApi); else damage(e, b.id, d, b.cur); }
 }
 const botApi = { botFire };
+// A Goober's bullets wear down whatever they hit (the browser says where each one ended)
+function chipShots(e, W, o, ends) {
+  const k = W.dmg * (1 + 0.5 * augCount(e.rg, 'demo')) * (e.rg && (e.rg.mods[e.cur] || []).includes('heavy') ? 1.5 : 1);
+  for (const p of ends) {
+    const dx = p[0] - o[0], dy = p[1] - o[1], dz = p[2] - o[2], d = Math.hypot(dx, dy, dz);
+    if (!(d > 0.2) || d > (W.range || 120) + 2) continue;
+    chip(G, p[0] + dx / d * 0.08, p[1] + dy / d * 0.08, p[2] + dz / d * 0.08, k);
+  }
+}
+// a blast at (x, y, z) of radius r blows a hole; by = who set it off (their Demolisher augments make it bigger)
+function blastHole(x, y, z, r, by, size) {
+  const o = G.ents.get(by), demo = 1 + 0.4 * augCount(o && o.rg, 'demo');
+  crater(G, x, y, z, size || holeSize(r, demo));
+}
+// Falling rubble lands: anything underneath gets squashed
+const destructApi = {
+  cast: m => cast(m),
+  crush(x0, z0, x1, z1, y0, y1, dmg) {
+    for (const e of [...G.ents.values()]) if (e.alive && e.x > x0 && e.x < x1 && e.z > z0 && e.z < z1 && e.y + 1.6 > y0 && e.y < y1) damage(e, 0, dmg, -8);
+    for (const m of G.mobs) if (m.alive && (m.horde !== undefined || m.mini) && m.x > x0 && m.x < x1 && m.z > z0 && m.z < z1 && m.y + m.h > y0 && m.y < y1) hurtMob(G, m, 0, dmg * 2, -8, mobApi);
+  },
+  occupied(r) {
+    for (const e of G.ents.values()) if (e.alive && e.x + PR > r.x0 && e.x - PR < r.x1 && e.z + PR > r.z0 && e.z - PR < r.z1 && e.y < r.y1 && e.y + 1.8 > r.y0) return true;
+    for (const m of G.mobs) if (m.alive && m.x + m.r > r.x0 && m.x - m.r < r.x1 && m.z + m.r > r.z0 && m.z - m.r < r.z1 && m.y < r.y1 && m.y + m.h > r.y0) return true;
+    return false;
+  },
+};
 // what the monster code may call back into
 const mobApi = {
   cast, damage, scores,
@@ -823,7 +853,7 @@ function doPickups(now) {
           else { b.pendMyth = shuffle(Object.keys(MYTHICS)).slice(0, 3); b.bonk = true; } // 3rd and last: a mythic power (pick 1 of 3)
           if (e.bot || G.round >= G.rounds) { if (b.cls && b.pend > 0) autoClass(e, e.bot); autoBonk(e); e.hp = Math.min(e.hp + 20, bodyStats(b).maxHp); G.showDirty = true; } // no shop left (or a bot): it happens right away
         }
-        p.on = false;
+        p.on = false; guardUnder(p, false);
         cast({ t: 'pick', i, id: e.id, k: 'l', l: p.t, had, got: e.rg.letters, done, now: !!done && (e.bot || G.round >= G.rounds) });
         sendRg(e);
       } else if (p.k === 's') { // a permanent little bonus (rogue-like)
@@ -854,12 +884,15 @@ function respawn(e) {
 
 // ---------------- main loop ----------------
 let lastTick = Date.now();
+const TICK_LOG = !!process.env.TICK_LOG; // testing: print how long server ticks take
 function tick() {
   const now = Date.now(), dt = Math.min(0.1, (now - lastTick) / 1000);
   lastTick = now;
   for (const room of [...rooms.values()]) {
     G = room;
+    const t0 = TICK_LOG ? performance.now() : 0;
     try { tickRoom(now, dt); } catch (err) { console.error('tick error', err); }
+    if (TICK_LOG) { const ms = performance.now() - t0; room.tickMax = Math.max(room.tickMax || 0, ms); room.tickSum = (room.tickSum || 0) + ms; room.tickN = (room.tickN || 0) + 1; if (room.tickN % 150 === 0) { console.log(`tick avg ${(room.tickSum / room.tickN).toFixed(2)} ms, worst ${room.tickMax.toFixed(1)} ms, boxes ${room.map ? room.map.boxes.length : 0}`); room.tickMax = 0; } }
   }
 }
 function tickRoom(now, dt) {
@@ -875,7 +908,8 @@ function tickRoom(now, dt) {
         if (e.rgDirty && now - (e.rgAt || 0) > 400) { e.rgAt = now; sendRg(e); }
       }
     }
-    if (G.navDirty && now - G.navDirty > 1200) { G.nav = new NavGrid(G.world); G.navDirty = 0; } // bots learn about new holes in walls
+    flushDestruct(G, now, destructApi); // send what got broken this tick, land what has been falling
+    if (G.navArea && now - G.navAt > 300) { const A = G.navArea; G.navArea = null; G.nav.update(A.x0, A.z0, A.x1, A.z1); } // bots and gremlins learn about new holes (only where something changed)
     Powers.tick(G, mobApi, dt, now); // every round: fire and frost can also come from elite gremlins and giants in classic rounds
     if (G.rogue && live) letterTick(now); // also runs fire and frost from elite gremlins in classic horde rounds
     if (G.rogue && G.scoreDirty && now - (G.scoreAt || 0) > 1000) { G.scoreDirty = false; G.scoreAt = now; cast(scores()); }
@@ -1020,7 +1054,11 @@ function onMessage(ws, m) {
         if (!W.burst || e.burstW !== m.w || e.burstN >= W.burst) return;
         e.burstN++;
       } else { e.lastFire = now; e.burstW = m.w; e.burstN = 1; }
-      if (vec3(m.o) && Array.isArray(m.e)) cast({ t: 'shot', id: e.id, w: m.w, o: m.o.slice(0, 3), e: m.e.slice(0, 12).filter(vec3) }, e.id);
+      if (vec3(m.o) && Array.isArray(m.e)) {
+        const ends = m.e.slice(0, 12).filter(vec3);
+        cast({ t: 'shot', id: e.id, w: m.w, o: m.o.slice(0, 3), e: ends }, e.id);
+        chipShots(e, W, m.o, ends);
+      }
       if (Array.isArray(m.h)) for (const h of m.h.slice(0, 8)) {
         if (!Array.isArray(h) || !num(h[1])) continue;
         const target = G.ents.get(h[0]), dm = Math.min(h[1], W.dmg * W.pellets * (bodyStats(e.rg).head + 0.1) * (W.crit ? 2 : 1) * (target ? 1 : hunter)); // the most this gun could honestly do

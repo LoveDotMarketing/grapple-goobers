@@ -9,31 +9,50 @@ export const DUCK_H = 1.1, DUCK_EYE = 0.62, DUCK_SPEED = 0.5, SLIDE_MIN = 10.5, 
 export const WALL_PUSH = 8, WALL_UP = 9.5, WALL_CD = 0.45, WALL_REACH = 0.32;
 const EPS = 0.001;
 
+// Box flags (map.boxes[i].f): 1 = decoration (no collision), 2 = glows (unlit), 4 = gone (blown up),
+// 8 = can never be broken (a platform a collectible stands on), 16 = ground (dirt and rock: tougher to dig),
+// 32 = rubble (left by a collapse), 64 = anchored (floats on purpose: sky pads and the like never fall down)
+export const F_DECO = 1, F_GLOW = 2, F_GONE = 4, F_SAFE = 8, F_GROUND = 16, F_RUBBLE = 32, F_ANCHOR = 64;
+
 export class World {
   constructor(map) {
     this.map = map;
     this.half = map.half;
+    this.bed = map.bed || 0; // the lowest floor there is: bedrock (0 = the old flat ground of older saved maps)
     this.hills = map.hills || [];
     this.maxHill = this.hills.reduce((m, h) => Math.max(m, h.h), 0);
-    // slot[i] = where box i of map.boxes sits in the list of solid boxes (-1 for decoration you can walk through)
-    const solid = [], slot = this.slot = new Int32Array(map.boxes.length).fill(-1);
-    map.boxes.forEach((b, i) => { if (!(b.f & 1)) { slot[i] = solid.length; solid.push(b); } });
-    const n = this.n = solid.length;
-    const bx = this.bx = new Float64Array(n * 6);
-    solid.forEach((b, i) => { const o = i * 6; bx[o] = b.x0; bx[o + 1] = b.y0; bx[o + 2] = b.z0; bx[o + 3] = b.x1; bx[o + 4] = b.y1; bx[o + 5] = b.z1; });
     const cs = this.cs = 6;
     this.off = map.half + cs;
     const gw = this.gw = Math.ceil((map.half * 2) / cs) + 3;
     this.cells = Array.from({ length: gw * gw }, () => []);
-    for (let i = 0; i < n; i++) {
-      const o = i * 6;
-      const ix0 = this.ci(bx[o]), ix1 = this.ci(bx[o + 3]), iz0 = this.ci(bx[o + 2]), iz1 = this.ci(bx[o + 5]);
-      for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) this.cells[ix + iz * gw].push(i);
-    }
+    // slot[i] = where box i of map.boxes sits in the list of solid boxes (-1 = decoration you can walk through, or gone)
+    // idx[s] = the other way round. Boxes can be added while playing (bits left over when something gets blown apart).
+    this.slot = []; this.idx = []; this.n = 0;
+    this.bx = new Float64Array(Math.max(64, map.boxes.length * 2) * 6);
+    this.stamp = new Uint32Array(this.bx.length / 6); this.stampN = 0;
+    for (let i = 0; i < map.boxes.length; i++) this.addBox(i);
   }
-  // Blow box i of map.boxes out of the world: nothing bumps into it or hits it any more.
+  // Put box i of map.boxes into the world (if it is solid and still there).
+  addBox(i) {
+    const b = this.map.boxes[i];
+    this.slot[i] = -1;
+    if (!b || (b.f & (F_DECO | F_GONE))) return -1;
+    if ((this.n + 1) * 6 > this.bx.length) { // room for more
+      const nb = new Float64Array(this.bx.length * 2); nb.set(this.bx); this.bx = nb;
+      const ns = new Uint32Array(nb.length / 6); ns.set(this.stamp); this.stamp = ns;
+    }
+    const s = this.n++, o = s * 6, bx = this.bx;
+    bx[o] = b.x0; bx[o + 1] = b.y0; bx[o + 2] = b.z0; bx[o + 3] = b.x1; bx[o + 4] = b.y1; bx[o + 5] = b.z1;
+    this.slot[i] = s; this.idx[s] = i;
+    const ix0 = this.ci(b.x0), ix1 = this.ci(b.x1), iz0 = this.ci(b.z0), iz1 = this.ci(b.z1), gw = this.gw;
+    for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) this.cells[ix + iz * gw].push(s);
+    return s;
+  }
+  // Blow box i of map.boxes out of the world: nothing bumps into it or hits it any more, and it is marked gone.
   // Returns false if it was not solid or is already gone.
   removeBox(i) {
+    const b = this.map.boxes[i];
+    if (b) b.f |= F_GONE;
     const s = i >= 0 && i < this.slot.length ? this.slot[i] : -1;
     if (s < 0) return false;
     const o = s * 6;
@@ -43,7 +62,10 @@ export class World {
   }
   ci(v) { const i = Math.floor((v + this.off) / this.cs); return i < 0 ? 0 : i >= this.gw ? this.gw - 1 : i; }
 
-  groundH(x, z) {
+  // the lowest floor at (x, z): a hill's surface, or else bedrock
+  groundH(x, z) { const h = this.hillH(x, z); return h > 0 ? h : this.bed; }
+  // how high the hills are at (x, z) (0 where there is no hill)
+  hillH(x, z) {
     let h = 0;
     const hs = this.hills;
     for (let i = 0; i < hs.length; i++) {
@@ -53,48 +75,83 @@ export class World {
     return h;
   }
 
-  // index of a solid box overlapping a player (h metres tall) standing with feet at (x,y,z), or -1
-  hit(x, y, z, h = PH) {
-    const x0 = x - PR, x1 = x + PR, y1 = y + h, z0 = z - PR, z1 = z + PR, b = this.bx, gw = this.gw;
+  // index (slot) of a solid box overlapping a player (h metres tall) standing with feet at (x,y,z), or -1
+  hit(x, y, z, h = PH) { return this.hitBox(x - PR, y, z - PR, x + PR, y + h, z + PR); }
+  // index (slot) of a solid box overlapping the box (x0..x1, y0..y1, z0..z1), or -1
+  hitBox(x0, y0, z0, x1, y1, z1) {
+    const b = this.bx, gw = this.gw;
     const ix0 = this.ci(x0), ix1 = this.ci(x1), iz0 = this.ci(z0), iz1 = this.ci(z1);
     for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
       const cell = this.cells[ix + iz * gw];
       for (let k = 0; k < cell.length; k++) {
         const o = cell[k] * 6;
-        if (x1 > b[o] && x0 < b[o + 3] && y1 > b[o + 1] && y < b[o + 4] && z1 > b[o + 2] && z0 < b[o + 5]) return cell[k];
+        if (x1 > b[o] && x0 < b[o + 3] && y1 > b[o + 1] && y0 < b[o + 4] && z1 > b[o + 2] && z0 < b[o + 5]) return cell[k];
       }
     }
     return -1;
   }
+  // every solid box (slot) touching the box (x0..x1, ...), into out
+  boxesIn(x0, y0, z0, x1, y1, z1, out = []) {
+    const b = this.bx, gw = this.gw, st = this.stamp, sn = ++this.stampN;
+    const ix0 = this.ci(x0), ix1 = this.ci(x1), iz0 = this.ci(z0), iz1 = this.ci(z1);
+    for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
+      const cell = this.cells[ix + iz * gw];
+      for (let k = 0; k < cell.length; k++) {
+        const s = cell[k]; if (st[s] === sn) continue; st[s] = sn;
+        const o = s * 6;
+        if (x1 >= b[o] && x0 <= b[o + 3] && y1 >= b[o + 1] && y0 <= b[o + 4] && z1 >= b[o + 2] && z0 <= b[o + 5]) out.push(s);
+      }
+    }
+    return out;
+  }
 
-  // Ray against all solid boxes, the flat ground and the hills.
-  // Returns null or { t, x, y, z, nx, ny, nz }.
+  // Ray against all solid boxes, the bedrock and the hills. Walks the grid of 6 m columns the ray passes through,
+  // so only nearby boxes are tested. Returns null or { t, x, y, z, nx, ny, nz, s } (s = slot of the box hit, -1 = ground).
   raycast(ox, oy, oz, dx, dy, dz, maxT) {
-    const b = this.bx, n = this.n;
+    const b = this.bx, cs = this.cs, gw = this.gw, off = this.off, st = this.stamp, sn = ++this.stampN, cells = this.cells;
     const ix = 1 / (Math.abs(dx) < 1e-9 ? 1e-9 : dx), iy = 1 / (Math.abs(dy) < 1e-9 ? 1e-9 : dy), iz = 1 / (Math.abs(dz) < 1e-9 ? 1e-9 : dz);
-    let best = maxT, axis = -1;
-    for (let i = 0, o = 0; i < n; i++, o += 6) {
+    let best = maxT, axis = -1, hitS = -1;
+    // grid walk (Amanatides and Woo) in x and z
+    let cx = Math.floor((ox + off) / cs), cz = Math.floor((oz + off) / cs);
+    const inside = cx >= 0 && cz >= 0 && cx < gw && cz < gw;
+    const stepX = dx > 0 ? 1 : -1, stepZ = dz > 0 ? 1 : -1;
+    let tMaxX = Math.abs(dx) < 1e-9 ? Infinity : ((cx + (dx > 0 ? 1 : 0)) * cs - off - ox) * ix;
+    let tMaxZ = Math.abs(dz) < 1e-9 ? Infinity : ((cz + (dz > 0 ? 1 : 0)) * cs - off - oz) * iz;
+    const tDX = Math.abs(cs * ix), tDZ = Math.abs(cs * iz);
+    const test = s => {
+      const o = s * 6;
       let t0 = (b[o] - ox) * ix, t1 = (b[o + 3] - ox) * ix, tmp;
       if (t0 > t1) { tmp = t0; t0 = t1; t1 = tmp; }
-      if (t0 > best || t1 < 0) continue;
+      if (t0 > best || t1 < 0) return;
       let tmin = t0, tmax = t1, ax = 0;
       t0 = (b[o + 1] - oy) * iy; t1 = (b[o + 4] - oy) * iy;
       if (t0 > t1) { tmp = t0; t0 = t1; t1 = tmp; }
       if (t0 > tmin) { tmin = t0; ax = 1; }
       if (t1 < tmax) tmax = t1;
-      if (tmin > tmax) continue;
+      if (tmin > tmax) return;
       t0 = (b[o + 2] - oz) * iz; t1 = (b[o + 5] - oz) * iz;
       if (t0 > t1) { tmp = t0; t0 = t1; t1 = tmp; }
       if (t0 > tmin) { tmin = t0; ax = 2; }
       if (t1 < tmax) tmax = t1;
-      if (tmin > tmax || tmin < 0 || tmin >= best) continue;
-      best = tmin; axis = ax;
+      if (tmin > tmax || tmin < 0 || tmin >= best) return;
+      best = tmin; axis = ax; hitS = s;
+    };
+    if (!inside) { for (let s = 0; s < this.n; s++) test(s); } // starts off the map: test everything
+    else {
+      for (let guard = 0; guard < 4 * gw; guard++) {
+        const cell = cells[cx + cz * gw];
+        for (let k = 0; k < cell.length; k++) { const s = cell[k]; if (st[s] !== sn) { st[s] = sn; test(s); } }
+        const tExit = Math.min(tMaxX, tMaxZ);
+        if (best <= tExit) break;
+        if (tMaxX < tMaxZ) { cx += stepX; tMaxX += tDX; } else { cz += stepZ; tMaxZ += tDZ; }
+        if (cx < 0 || cz < 0 || cx >= gw || cz >= gw) break;
+      }
     }
     let nx = 0, ny = 0, nz = 0, found = axis >= 0;
     if (axis === 0) nx = dx > 0 ? -1 : 1; else if (axis === 1) ny = dy > 0 ? -1 : 1; else if (axis === 2) nz = dz > 0 ? -1 : 1;
     if (dy < 0) {
-      const t = -oy / dy;
-      if (t >= 0 && t < best) { best = t; nx = 0; ny = 1; nz = 0; found = true; }
+      const t = (this.bed - oy) / dy;
+      if (t >= 0 && t < best) { best = t; nx = 0; ny = 1; nz = 0; found = true; hitS = -1; }
     }
     if (this.hills.length && (oy < this.maxHill || oy + dy * best < this.maxHill)) {
       const step = 0.5;
@@ -105,9 +162,9 @@ export class World {
         if (y < this.groundH(x, z)) {
           let lo = prev, hi = t;
           for (let k = 0; k < 8; k++) { const m = (lo + hi) / 2; if (oy + dy * m < this.groundH(ox + dx * m, oz + dz * m)) hi = m; else lo = m; }
-          best = lo; found = true;
+          best = lo; found = true; hitS = -1;
           const hx = ox + dx * lo, hz = oz + dz * lo, e = 0.2;
-          const gx = (this.groundH(hx + e, hz) - this.groundH(hx - e, hz)) / (2 * e), gz = (this.groundH(hx, hz + e) - this.groundH(hx, hz - e)) / (2 * e);
+          const gx = (this.hillH(hx + e, hz) - this.hillH(hx - e, hz)) / (2 * e), gz = (this.hillH(hx, hz + e) - this.hillH(hx, hz - e)) / (2 * e);
           const l = Math.hypot(gx, 1, gz); nx = -gx / l; ny = 1 / l; nz = -gz / l;
           break;
         }
@@ -116,8 +173,10 @@ export class World {
       }
     }
     if (!found) return null;
-    return { t: best, x: ox + dx * best, y: oy + dy * best, z: oz + dz * best, nx, ny, nz };
+    return { t: best, x: ox + dx * best, y: oy + dy * best, z: oz + dz * best, nx, ny, nz, s: hitS };
   }
+  // the height of the floor under (x, y, z): the top of whatever is below, else the ground
+  floorAt(x, y, z) { const h = this.raycast(x, y + 0.4, z, 0, -1, 0, 200); return h ? h.y : this.groundH(x, z); }
 }
 
 // Ray vs one box. Returns distance, 0 if the ray starts inside, or -1 for a miss.
@@ -215,7 +274,7 @@ export function stepPlayer(w, p, inp, dt) {
         p.vx += inp.wx * SLIDE_STEER * dt; p.vz += inp.wz * SLIDE_STEER * dt;
         const s2 = Math.hypot(p.vx, p.vz) || 1; p.vx *= sp / s2; p.vz *= sp / s2;
         if (w.hills.length) {
-          const e = 0.3, gx = (w.groundH(p.x + e, p.z) - w.groundH(p.x - e, p.z)) / (2 * e), gz = (w.groundH(p.x, p.z + e) - w.groundH(p.x, p.z - e)) / (2 * e);
+          const e = 0.3, gx = (w.hillH(p.x + e, p.z) - w.hillH(p.x - e, p.z)) / (2 * e), gz = (w.hillH(p.x, p.z + e) - w.hillH(p.x, p.z - e)) / (2 * e);
           p.vx -= gx * GRAV * 0.6 * dt; p.vz -= gz * GRAV * 0.6 * dt;
         }
         sp = Math.hypot(p.vx, p.vz);

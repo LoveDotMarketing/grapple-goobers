@@ -74,7 +74,7 @@ export function spawnBoss(G, notKinds = []) {
     d += Math.random() * 6;
     if (d > bd) { bd = d; m.ni = i; m.nj = j; }
   }
-  m.x = roadC(G, m.ni); m.z = roadC(G, m.nj); m.y = G.world.groundH(m.x, m.z);
+  m.x = roadC(G, m.ni); m.z = roadC(G, m.nj); m.y = G.nav.floorAt(m.x, 1, m.z);
   m.yaw = m.wantYaw = Math.atan2(m.x, m.z); // face the middle of the map
   // Giants grow with the horde's wave number: more health and a little more speed every wave, and from wave 2 they
   // carry things from the gremlins' item pool (one from wave 2, two from wave 5, three from wave 8).
@@ -98,7 +98,7 @@ function placeMini(G, m) {
     for (const e of G.ents.values()) if (e.alive) d = Math.min(d, Math.hypot(e.x - s.x, e.z - s.z));
     if (d > bd) { bd = d; best = s; }
   }
-  m.x = best.x; m.z = best.z; m.y = G.world.groundH(m.x, m.z);
+  m.x = best.x; m.z = best.z; m.y = G.nav.floorAt(m.x, best.y + 1, m.z);
   m.hp = m.maxHp = MINI_HP; m.alive = true; m.laser = 0; m.tgt = null; m.path = null; m.nextLaser = Date.now() + 2500;
 }
 
@@ -135,7 +135,7 @@ export function hurtMob(G, m, byId, amt, w, api) {
     if (by) { by.kills++; by.total++; api.cast(api.scores()); } // a mini counts as a bonk
   } else {
     // a giant with Splitting leaves mini monsters behind; one with Volatile goes off like a bomb
-    if (m.aff & A.splitter) for (let i = 0; i < 3; i++) { const k = makeMob(G, m.kind, true); k.x = m.x + (i - 1) * 2.5; k.z = m.z + (i % 2 ? 2 : -2); k.y = G.world.groundH(k.x, k.z); k.hp = k.maxHp = MINI_HP; k.nextLaser = Date.now() + 2500; G.mobs.push(k); }
+    if (m.aff & A.splitter) for (let i = 0; i < 3; i++) { const k = makeMob(G, m.kind, true); k.x = m.x + (i - 1) * 2.5; k.z = m.z + (i % 2 ? 2 : -2); k.y = G.nav.floorAt(k.x, m.y + 1, k.z); k.hp = k.maxHp = MINI_HP; k.nextLaser = Date.now() + 2500; G.mobs.push(k); }
     if ((m.aff & A.volatile) && api.explode) api.explode({ id: 0, by: m.id, w: 3, x: m.x, y: m.y + m.h * 0.4, z: m.z, dmg: 90, radius: 11 });
     api.onBossDead(m, by);
   }
@@ -197,7 +197,7 @@ function bossMove(G, m, dt, now) {
   const tx = roadC(G, m.next[0]), tz = roadC(G, m.next[1]), dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz), step = m.spd * (m.slowK || 1) * dt;
   if (d <= step) { m.x = tx; m.z = tz; m.ni = m.next[0]; m.nj = m.next[1]; m.next = null; }
   else { m.x += dx / d * step; m.z += dz / d * step; m.wantYaw = Math.atan2(-dx, -dz); }
-  m.y = G.world.groundH(m.x, m.z);
+  m.y = G.nav.floorAt(m.x, m.y + 1, m.z);
 }
 
 function miniMove(G, m, dt, now) {
@@ -205,7 +205,7 @@ function miniMove(G, m, dt, now) {
   if (now > m.repathAt) {
     m.repathAt = now + 900 + Math.random() * 500;
     const tgt = nearestEnt(G, m.x, m.z);
-    m.path = tgt && Math.hypot(tgt.x - m.x, tgt.z - m.z) > 6 ? G.nav.path(m.x, m.z, tgt.x, tgt.z) : null;
+    m.path = tgt && Math.hypot(tgt.x - m.x, tgt.z - m.z) > 6 ? G.nav.path(m.x, m.z, tgt.x, tgt.z, m.y, tgt.y) : null;
     m.pi = m.path && m.path.length > 1 ? 1 : 0;
   }
   if (!m.path || m.pi >= m.path.length) return;
@@ -213,7 +213,7 @@ function miniMove(G, m, dt, now) {
   if (d < 0.4) { m.pi++; return; }
   m.x += dx / d * Math.min(step, d); m.z += dz / d * Math.min(step, d);
   if (!m.laser) m.wantYaw = Math.atan2(-dx, -dz);
-  m.y = G.world.groundH(m.x, m.z);
+  m.y = G.nav.floorAt(m.x, m.y, m.z);
 }
 
 export function updateMobs(G, dt, now, live, api) {

@@ -706,6 +706,29 @@ const H = {
   wave(m) { S.hw = [m.n, m.total, m.total]; UI.announce(`Wave ${m.n}`, `${m.total} gremlins incoming!` + (m.minis ? ` ⚠️ ${m.minis} mini boss${m.minis > 1 ? 'es' : ''}!` : ''), 2400); sfx.beep(); },
   mboss(m) { UI.announce('⚠️ MINI BOSS!', m.name.replace(/^MINI BOSS /, ''), 3000); sfx.roar(); UI.addFeed(`⚠️ A <b>${esc(m.name)}</b> has arrived!`); },
   skipv(m) { S.skipN = m.n; S.skipNeed = m.need; },
+  carve(m) { // part of the map got blown apart: new bits (adds), bits that fall (fall) and bits that are gone (rm)
+    if (!S.world || !S.map) return;
+    const B = S.map.boxes;
+    let at = m.from;
+    for (const a of m.add || []) {
+      if (at === B.length) { B.push({ x0: a[0], y0: a[1], z0: a[2], x1: a[3], y1: a[4], z1: a[5], c: a[6], f: a[7] }); S.world.addBox(at); S.wm.add(at); }
+      at++;
+    }
+    for (const f of m.fall || []) {
+      S.wm.fall(f.i, f.d, f.ms);
+      if (f.d > 1.5) { // a big thud when it lands
+        const b = B[f.i[0]];
+        if (b) setTimeout(() => { const v = volAt(b.x0, b.y0 - f.d, b.z0); sfx.stomp(Math.min(1, v * 1.2)); if (v > 0.25 && me.alive) S.shake = Math.min(1, S.shake + v * 0.6); }, f.ms);
+      }
+    }
+    for (const i of m.rm || []) { const b = B[i]; if (!b) continue; S.world.removeBox(i); S.wm.hide(i); }
+    let loud = 0, lx = 0, ly = 0, lz = 0;
+    for (const [x, y, z, r, c] of m.fx || []) {
+      fx.burst(x, y, z, Math.min(40, 8 + r * 8), [c, c, 0xd8d0c0, 0x8a8070], 5 + r * 2, 0.9 + r * 0.2, 0.25 + r * 0.06);
+      const v = volAt(x, y, z) * Math.min(1, 0.4 + r * 0.25); if (v > loud) { loud = v; lx = x; ly = y; lz = z; }
+    }
+    if (loud > 0.05) sfx.crumble(loud);
+  },
   bust(m) { // an explosion smashed some bits of the map
     if (!S.world || !S.map) return;
     let n = 0, x = 0, y = 0, z = 0;
@@ -721,7 +744,7 @@ const H = {
   },
   kill(m) {
     const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : m.w === -3 ? '💦' : m.w === -4 ? '🧨' : m.w === -6 ? '✨' : m.w === -7 ? '👹' : '⚡'; // ⚡ laser eyes, 🦷 bite, 💦 spit, 🧨 boomer, ✨ a power, 👹 an elite gremlin's fire or shock
-    UI.addFeed(m.k === m.v ? `${esc(nameOf(m.v))} bonked themselves 🤦` : `<b>${esc(nameOf(m.k))}</b> ${icon} ${esc(nameOf(m.v))}`);
+    UI.addFeed(m.w === -8 ? `${esc(nameOf(m.v))} got squashed by falling rubble 🧱` : m.k === m.v ? `${esc(nameOf(m.v))} bonked themselves 🤦` : `<b>${esc(nameOf(m.k))}</b> ${icon} ${esc(nameOf(m.v))}`);
     if (m.v === S.id) die(m.k, m.w);
     else {
       const r = S.players.get(m.v);

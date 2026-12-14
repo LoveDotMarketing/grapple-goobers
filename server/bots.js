@@ -47,77 +47,151 @@ class Heap {
   }
 }
 
+// Where Goobers, bots and gremlins can walk: a grid of 1 m squares, each with up to two floors (LEVELS):
+// level 0 is the highest floor a walker can be on from the street (the street itself, a crater floor, a hill),
+// level 1 is a floor underneath it (a sewer or a room under the ground).
+// A node = square + level * n * n. state: 0 = clear, 1 = too close to a wall to stand (can still be dropped into),
+// 2 = no floor or no room. Walking moves go up or down at most STEP_UP; dropping down a hole can go much lower (one way).
+// The grid is updated piece by piece when part of the map gets blown up (update(x0, z0, x1, z1)).
+export const LEVELS = 2;
+const STEP_UP = 0.95, DROP = 9, INF = 0.42, BODY_LO = 0.62, BODY_HI = 1.7, TOP_MAX = 0.65, GAP = 2.2;
 export class NavGrid {
   constructor(world) {
-    const half = this.half = world.half, n = this.n = Math.ceil(half * 2), b = world.bx, INF = 0.42;
-    this.blocked = new Uint8Array(n * n);
-    for (let i = 0, o = 0; i < world.n; i++, o += 6) {
-      if (b[o + 4] < 0.6) continue;
-      const ix0 = Math.max(0, Math.ceil(b[o] - INF + half - 0.5)), ix1 = Math.min(n - 1, Math.floor(b[o + 3] + INF + half - 0.5));
-      const iz0 = Math.max(0, Math.ceil(b[o + 2] - INF + half - 0.5)), iz1 = Math.min(n - 1, Math.floor(b[o + 5] + INF + half - 0.5));
-      for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
-        const gh = world.groundH(ix + 0.5 - half, iz + 0.5 - half);
-        if (b[o + 1] < gh + 1.7 && b[o + 4] > gh + 0.62) this.blocked[ix + iz * n] = 1;
+    this.world = world;
+    const half = this.half = world.half, n = this.n = Math.ceil(half * 2), N = this.N = n * n;
+    this.floor = new Float32Array(N * LEVELS).fill(NaN);
+    this.state = new Uint8Array(N * LEVELS).fill(2);
+    this.g = new Float32Array(N * LEVELS); this.from = new Int32Array(N * LEVELS);
+    this.mark = new Uint32Array(N * LEVELS); this.closed = new Uint32Array(N * LEVELS);
+    this.gen = 0; this.heap = new Heap(); this.ver = 0;
+    this.update(-half, -half, half, half);
+  }
+  // work out the floors of every square in this area again (after something there got blown apart)
+  update(x0, z0, x1, z1) {
+    const n = this.n, half = this.half, W = this.world, b = W.bx, N = this.N;
+    const ix0 = Math.max(0, Math.floor(x0 + half) - 1), ix1 = Math.min(n - 1, Math.floor(x1 + half) + 1);
+    const iz0 = Math.max(0, Math.floor(z0 + half) - 1), iz1 = Math.min(n - 1, Math.floor(z1 + half) + 1);
+    const near = [], tops = [];
+    for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
+      const c = ix + iz * n, px = ix + 0.5 - half, pz = iz + 0.5 - half;
+      near.length = 0; W.boxesIn(px - INF, -1e4, pz - INF, px + INF, 1e4, pz + INF, near);
+      // floors: the tops of things right under the middle of the square (low enough to walk on from the street), plus the ground
+      tops.length = 0;
+      const gh = W.groundH(px, pz); tops.push(gh);
+      for (const s of near) { const o = s * 6; if (px >= b[o] && px <= b[o + 3] && pz >= b[o + 2] && pz <= b[o + 5] && b[o + 4] <= Math.max(TOP_MAX, gh + TOP_MAX) && b[o + 4] > gh) tops.push(b[o + 4]); }
+      tops.sort((p, q) => q - p);
+      let lvl = 0, last = Infinity;
+      for (let l = 0; l < LEVELS; l++) { this.floor[c + l * N] = NaN; this.state[c + l * N] = 2; }
+      for (const f of tops) {
+        if (lvl >= LEVELS) break;
+        if (f > last - (lvl ? GAP : 0) - 1e-6 && lvl) continue;
+        // room to stand right in the middle of the square?
+        let hard = false, soft = false;
+        for (const s of near) {
+          const o = s * 6;
+          if (b[o + 1] >= f + BODY_HI || b[o + 4] <= f + 0.05) continue;
+          const inside = px >= b[o] && px <= b[o + 3] && pz >= b[o + 2] && pz <= b[o + 5];
+          if (inside) { hard = true; break; }
+          if (b[o + 4] > f + BODY_LO) soft = true; // a wall within reach of the middle: too close to stand, fine to drop into
+        }
+        if (hard) continue;
+        if (lvl && f > last - GAP) continue;
+        this.floor[c + lvl * N] = f; this.state[c + lvl * N] = soft ? 1 : 0;
+        last = f; lvl++;
       }
+      if (ix === 0 || iz === 0 || ix === n - 1 || iz === n - 1) for (let l = 0; l < LEVELS; l++) this.state[c + l * N] = 2; // the edge of the map
     }
-    for (let k = 0; k < n; k++) { this.blocked[k] = this.blocked[k + (n - 1) * n] = this.blocked[k * n] = this.blocked[n - 1 + k * n] = 1; }
-    this.g = new Float32Array(n * n); this.from = new Int32Array(n * n);
-    this.mark = new Uint32Array(n * n); this.closed = new Uint32Array(n * n);
-    this.gen = 0; this.heap = new Heap();
+    this.ver++;
   }
   cellOf(x, z) {
     const n = this.n, ix = Math.floor(x + this.half), iz = Math.floor(z + this.half);
     return (ix < 0 || iz < 0 || ix >= n || iz >= n) ? -1 : ix + iz * n;
   }
-  // nearest walkable cell to (x,z)
-  open(x, z) {
-    const n = this.n, cx = Math.min(n - 1, Math.max(0, Math.floor(x + this.half))), cz = Math.min(n - 1, Math.max(0, Math.floor(z + this.half)));
+  // the node under someone at (x, y, z): the highest floor at or below their feet (or -1)
+  nodeAt(x, y, z) {
+    const c = this.cellOf(x, z); if (c < 0) return -1;
+    let best = -1, bf = -Infinity;
+    for (let l = 0; l < LEVELS; l++) { const f = this.floor[c + l * this.N]; if (f <= y + 0.7 && f > bf) { bf = f; best = c + l * this.N; } }
+    if (best < 0 && this.floor[c] === this.floor[c]) best = c; // above nothing? (should not happen) use the top floor
+    return best;
+  }
+  // the floor height of the node under (x, y, z), or the ground
+  floorAt(x, y, z) { const k = this.nodeAt(x, y, z); return k >= 0 ? this.floor[k] : this.world.groundH(x, z); }
+  // the nearest clear node to (x, y, z), searching outwards on the same level
+  open(x, y, z) {
+    if (z === undefined) { z = y; y = 1; } // old callers: (x, z) means "at street level"
+    const n = this.n, N = this.N, cx = Math.min(n - 1, Math.max(0, Math.floor(x + this.half))), cz = Math.min(n - 1, Math.max(0, Math.floor(z + this.half)));
+    const k0 = this.nodeAt(x, y, z), f0 = k0 >= 0 ? this.floor[k0] : y;
     for (let r = 0; r <= 6; r++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
       if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
       const ix = cx + dx, iz = cz + dz;
       if (ix < 0 || iz < 0 || ix >= n || iz >= n) continue;
-      if (!this.blocked[ix + iz * n]) return ix + iz * n;
+      for (let l = 0; l < LEVELS; l++) { const k = ix + iz * n + l * N; if (this.state[k] === 0 && Math.abs(this.floor[k] - f0) < 1.6) return k; }
     }
     return -1;
   }
-  // true if a straight walk between two points stays well clear of anything solid
-  clear(x0, z0, x1, z1) {
-    const d = Math.hypot(x1 - x0, z1 - z0), steps = Math.ceil(d / 0.5), n = this.n, bl = this.blocked;
+  // world position of a node
+  pos(k) { const n = this.n, c = k % this.N; return [(c % n) + 0.5 - this.half, ((c / n) | 0) + 0.5 - this.half, this.floor[k]]; }
+  // the nodes one step away from node k that a walker can move to, as [node, cost] pairs (into out)
+  next(k, out) {
+    out.length = 0;
+    const n = this.n, N = this.N, c = k % N, cx = c % n, cz = (c / n) | 0, f = this.floor[k], st = this.state, fl = this.floor;
+    if (st[k] === 2) return out;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dz) continue;
+      const nx = cx + dx, nz = cz + dz;
+      if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
+      for (let l = 0; l < LEVELS; l++) {
+        const j = nx + nz * n + l * N, fj = fl[j];
+        if (st[j] === 2) continue;
+        const up = fj - f;
+        let ok = false;
+        if (Math.abs(up) <= STEP_UP) ok = st[j] === 0;
+        else if (up < 0 && -up <= DROP) ok = true; // drop down
+        if (!ok) continue;
+        if (dx && dz && (!this.flat(cx + dx + cz * n, f) || !this.flat(cx + nz * n, f))) continue; // no cutting corners
+        out.push(j, dx && dz ? 1.414 : 1);
+      }
+    }
+    return out;
+  }
+  // is there a clear floor near height f in square c?
+  flat(c, f) { for (let l = 0; l < LEVELS; l++) { const k = c + l * this.N; if (this.state[k] === 0 && Math.abs(this.floor[k] - f) <= STEP_UP) return true; } return false; }
+  // true if a straight walk between two points stays well clear of anything solid (on the floor near height y)
+  clear(x0, z0, x1, z1, y = 0) {
+    const d = Math.hypot(x1 - x0, z1 - z0), steps = Math.ceil(d / 0.5), n = this.n;
+    let f = this.floorAt(x0, y + 0.5, z0);
     for (let s = 0; s <= steps; s++) {
       const t = steps ? s / steps : 0, ix = Math.floor(x0 + (x1 - x0) * t + this.half), iz = Math.floor(z0 + (z1 - z0) * t + this.half);
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         const jx = ix + dx, jz = iz + dz;
-        if (jx < 0 || jz < 0 || jx >= n || jz >= n || bl[jx + jz * n]) return false;
+        if (jx < 0 || jz < 0 || jx >= n || jz >= n || !this.flat(jx + jz * n, f)) return false;
       }
     }
     return true;
   }
-  path(sx, sz, tx, tz) {
-    const n = this.n, s = this.open(sx, sz), t = this.open(tx, tz);
+  // A* from (sx, sz) to (tx, tz); sy / ty = heights (leave out for street level). Returns [[x, z], ...] or null.
+  path(sx, sz, tx, tz, sy = 1, ty = 1) {
+    const N = this.N, n = this.n, s = this.open(sx, sy, sz), t = this.open(tx, ty, tz);
     if (s < 0 || t < 0) return null;
-    const half = this.half, toW = c => [(c % n) + 0.5 - half, ((c / n) | 0) + 0.5 - half];
+    const toW = k => { const p = this.pos(k); return [p[0], p[1]]; };
     if (s === t) return [toW(t)];
-    const gen = ++this.gen, g = this.g, from = this.from, mark = this.mark, closed = this.closed, bl = this.blocked, heap = this.heap;
+    const gen = ++this.gen, g = this.g, from = this.from, mark = this.mark, closed = this.closed, heap = this.heap, nb = this.nb || (this.nb = []);
     heap.clear();
-    const txi = t % n, tzi = (t / n) | 0;
-    const h = c => { const dx = Math.abs((c % n) - txi), dz = Math.abs(((c / n) | 0) - tzi); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz); };
+    const tc = t % N, txi = tc % n, tzi = (tc / n) | 0, tf = this.floor[t];
+    const h = k => { const c = k % N, dx = Math.abs((c % n) - txi), dz = Math.abs(((c / n) | 0) - tzi); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz) + Math.abs(this.floor[k] - tf) * 0.5; };
     g[s] = 0; from[s] = -1; mark[s] = gen; heap.push(s, h(s));
     let iter = 0, done = false;
-    while (heap.size && iter++ < 30000) {
+    while (heap.size && iter++ < 40000) {
       const c = heap.pop();
       if (c === t) { done = true; break; }
       if (closed[c] === gen) continue;
       closed[c] = gen;
-      const cx = c % n, cz = (c / n) | 0;
-      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-        if (!dx && !dz) continue;
-        const nx = cx + dx, nz = cz + dz;
-        if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
-        const ni = nx + nz * n;
-        if (bl[ni] || closed[ni] === gen) continue;
-        if (dx && dz && (bl[cx + dx + cz * n] || bl[cx + nz * n])) continue;
-        const ng = g[c] + (dx && dz ? 1.414 : 1);
-        if (mark[ni] !== gen || ng < g[ni]) { mark[ni] = gen; g[ni] = ng; from[ni] = c; heap.push(ni, ng + h(ni)); }
+      this.next(c, nb);
+      for (let q = 0; q < nb.length; q += 2) {
+        const j = nb[q]; if (closed[j] === gen) continue;
+        const ng = g[c] + nb[q + 1];
+        if (mark[j] !== gen || ng < g[j]) { mark[j] = gen; g[j] = ng; from[j] = c; heap.push(j, ng + h(j)); }
       }
     }
     if (!done) return null;
@@ -157,14 +231,14 @@ function pickGoal(b, G) {
   ai.highGoal = null;
   const want = p => wants(b, p);
   if (r < 0.6) {
-    const c = ps.filter(p => want(p) && p.y - W.groundH(p.x, p.z) < 1.5);
-    if (c.length) { const p = c[Math.floor(Math.random() * c.length)]; return [p.x, p.z]; }
+    const c = ps.filter(p => want(p) && p.y < 1.5); // on the street, or down below it
+    if (c.length) { const p = c[Math.floor(Math.random() * c.length)]; return [p.x, p.z, p.y]; }
   } else if (r < 0.8) {
-    const c = ps.filter(p => want(p) && p.y - W.groundH(p.x, p.z) >= 1.5);
-    if (c.length) { const p = c[Math.floor(Math.random() * c.length)]; ai.highGoal = p; return [p.x, p.z]; }
+    const c = ps.filter(p => want(p) && p.y >= 1.5); // up on something
+    if (c.length) { const p = c[Math.floor(Math.random() * c.length)]; ai.highGoal = p; return [p.x, p.z, p.y]; }
   }
   const sp = G.map.spawns[Math.floor(Math.random() * G.map.spawns.length)];
-  return [sp.x, sp.z];
+  return [sp.x, sp.z, sp.y];
 }
 
 function think(b, G, now, live) {
@@ -192,7 +266,7 @@ function think(b, G, now, live) {
   }
   if (best) {
     if (ai.target !== best || !ai.visible) ai.seenAt = now;
-    ai.target = best; ai.visible = true; ai.lastSeen = [best.x, best.z]; ai.lastSeenT = now;
+    ai.target = best; ai.visible = true; ai.lastSeen = [best.x, best.z, best.y]; ai.lastSeenT = now;
     // pick the best gun I own for this distance
     let bw = b.cur, bs = -1;
     for (let w = 0; w < WEAPONS.length; w++) {
@@ -221,25 +295,25 @@ function think(b, G, now, live) {
     if (!ai.grab) {
       let gp = null, gd = 15;
       for (const p of G.pickups) { if (!wants(b, p) || Math.abs(p.y - b.y) > 1.6) continue; const d = Math.hypot(p.x - b.x, p.z - b.z); if (d < gd) { gd = d; gp = p; } }
-      if (gp) { const path = nav.path(b.x, b.z, gp.x, gp.z); if (path && path.length < 40) { ai.grab = gp; setPath(ai, path); ai.goalUntil = now + 7000; ai.highGoal = null; } }
+      if (gp) { const path = nav.path(b.x, b.z, gp.x, gp.z, b.y, gp.y); if (path && path.length < 40) { ai.grab = gp; setPath(ai, path); ai.goalUntil = now + 7000; ai.highGoal = null; } }
     }
   }
 
   // where am I going?
   if (ai.visible) {
     if (bd - (best.r || 0) <= PREF[b.cur][1]) ai.path = null;
-    else if (now > ai.repathAt) { setPath(ai, nav.path(b.x, b.z, best.x, best.z)); ai.repathAt = now + 800; }
+    else if (now > ai.repathAt) { setPath(ai, nav.path(b.x, b.z, best.x, best.z, b.y, best.y)); ai.repathAt = now + 800; }
   } else if (boss && mobs.some(m => m.alive)) {
     // can't see a monster: go and find one
-    if (now > ai.repathAt) { const m = mobs.find(o => o.alive); setPath(ai, nav.path(b.x, b.z, m.x, m.z)); ai.repathAt = now + 2500; }
+    if (now > ai.repathAt) { const m = mobs.find(o => o.alive); setPath(ai, nav.path(b.x, b.z, m.x, m.z, b.y, m.y)); ai.repathAt = now + 2500; }
   } else if (ai.target && ai.lastSeen) {
-    if (now > ai.repathAt) { setPath(ai, nav.path(b.x, b.z, ai.lastSeen[0], ai.lastSeen[1])); ai.repathAt = now + 2500; }
+    if (now > ai.repathAt) { setPath(ai, nav.path(b.x, b.z, ai.lastSeen[0], ai.lastSeen[1], b.y, ai.lastSeen[2] === undefined ? b.y : ai.lastSeen[2])); ai.repathAt = now + 2500; }
   } else if (!ai.path || ai.pi >= ai.path.length || now > ai.goalUntil) {
     const g = pickGoal(b, G);
-    setPath(ai, nav.path(b.x, b.z, g[0], g[1]));
+    setPath(ai, nav.path(b.x, b.z, g[0], g[1], b.y, g[2]));
     ai.goalUntil = now + 15000;
   }
-  while (ai.path && ai.pi + 1 < ai.path.length && nav.clear(b.x, b.z, ai.path[ai.pi + 1][0], ai.path[ai.pi + 1][1])) ai.pi++;
+  while (ai.path && ai.pi + 1 < ai.path.length && nav.clear(b.x, b.z, ai.path[ai.pi + 1][0], ai.path[ai.pi + 1][1], b.y)) ai.pi++;
 
   // am I stuck?
   if (now - ai.stuckAt > 600) {

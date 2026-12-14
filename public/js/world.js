@@ -23,6 +23,7 @@ function gridTexture() {
 const newArr = () => ({ pos: [], nor: [], col: [], uv: [], idx: [] });
 const tmpC = new THREE.Color();
 
+let BED_Y = 0; // the bottom of the current map
 function pushBox(A, b, k) {
   tmpC.setHex(b.c);
   const r = tmpC.r * k, g = tmpC.g * k, bl = tmpC.b * k;
@@ -38,11 +39,13 @@ function pushBox(A, b, k) {
   quad([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], 1, 0, 0, 2, 1);
   quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], -1, 0, 0, 2, 1);
   quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], 0, 1, 0, 0, 2);
-  if (y0 > 0.01) quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], 0, -1, 0, 0, 2);
+  if (y0 > BED_Y + 0.01) quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], 0, -1, 0, 0, 2); // (nobody sees the underside of what sits on bedrock)
   quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], 0, 0, 1, 0, 1);
   quad([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], 0, 0, -1, 0, 1);
 }
 
+// every box gets a slightly different shade so walls do not look flat
+const shadeK = i => 0.93 + ((i * 2654435761 >>> 0) % 1000) / 1000 * 0.14;
 function toGeo(A) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(A.pos, 3));
@@ -55,24 +58,26 @@ function toGeo(A) {
 
 export function buildWorldMesh(map, world) {
   const group = new THREE.Group(), T = map.theme, trash = [];
+  BED_Y = map.bed || 0;
   const keep = o => { trash.push(o); return o; };
   const lit = newArr(), glow = newArr();
 
   const ranges = []; // for each box: [which mesh, first corner, how many corners] so it can be hidden if it gets blown up
   map.boxes.forEach((b, i) => {
-    const k = 0.93 + ((i * 2654435761 >>> 0) % 1000) / 1000 * 0.14;
+    if (b.f & 4) { ranges.push(null); return; } // already blown up
     const A = (b.f & 2) ? glow : lit, v0 = A.pos.length / 3;
-    pushBox(A, b, (b.f & 2) ? 1 : k);
+    pushBox(A, b, (b.f & 2) ? 1 : shadeK(i));
     ranges.push([A === glow ? 1 : 0, v0, A.pos.length / 3 - v0]);
   });
+  const nStatic = map.boxes.length;
 
   // hills
   const hillC = new THREE.Color(T.hill), grassC = new THREE.Color(T.grass);
   for (const h of map.hills) {
     const n = Math.max(8, Math.ceil(h.r * 2)), st = (h.r * 2) / n, base = lit.pos.length / 3, hs = [];
     for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
-      const x = h.x - h.r + i * st, z = h.z - h.r + j * st, y = world.groundH(x, z), e = 0.3;
-      const gx = (world.groundH(x + e, z) - world.groundH(x - e, z)) / (2 * e), gz = (world.groundH(x, z + e) - world.groundH(x, z - e)) / (2 * e), l = Math.hypot(gx, 1, gz);
+      const x = h.x - h.r + i * st, z = h.z - h.r + j * st, y = world.hillH(x, z), e = 0.3;
+      const gx = (world.hillH(x + e, z) - world.hillH(x - e, z)) / (2 * e), gz = (world.hillH(x, z + e) - world.hillH(x, z - e)) / (2 * e), l = Math.hypot(gx, 1, gz);
       hs.push(y);
       lit.pos.push(x, y > 0.001 ? y : -0.06, z); lit.nor.push(-gx / l, 1 / l, -gz / l);
       tmpC.copy(grassC).lerp(hillC, Math.min(1, y / Math.max(1, h.h)));
@@ -94,11 +99,11 @@ export function buildWorldMesh(map, world) {
   group.add(mesh);
   if (glowGeo) group.add(new THREE.Mesh(glowGeo, keep(new THREE.MeshBasicMaterial({ vertexColors: true }))));
 
-  // ground
-  const size = map.half * 2 + 3, gtex = keep(tex.clone());
+  // ground (on newer maps the ground is made of boxes you can blow up; this is the bedrock under all of it)
+  const bed = map.bed || 0, size = map.half * 2 + 3, gtex = keep(tex.clone());
   gtex.needsUpdate = true; gtex.repeat.set(size / 2, size / 2);
-  const ground = new THREE.Mesh(keep(new THREE.PlaneGeometry(size, size)), keep(new THREE.MeshLambertMaterial({ color: T.road, map: gtex })));
-  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+  const ground = new THREE.Mesh(keep(new THREE.PlaneGeometry(size, size)), keep(new THREE.MeshLambertMaterial({ color: bed < 0 ? 0x3a3440 : T.road, map: gtex })));
+  ground.rotation.x = -Math.PI / 2; ground.position.y = bed; ground.receiveShadow = true;
   group.add(ground);
   const far = new THREE.Mesh(keep(new THREE.PlaneGeometry(3000, 3000)), keep(new THREE.MeshLambertMaterial({ color: new THREE.Color(T.grass).multiplyScalar(0.8) })));
   far.rotation.x = -Math.PI / 2; far.position.y = -0.12;
@@ -140,18 +145,73 @@ export function buildWorldMesh(map, world) {
   clouds.frustumCulled = false;
   group.add(clouds);
 
+  // Bits added while playing (what is left when something is blown apart, and rubble) live in tiles of the map,
+  // one small mesh per tile, rebuilt when something in that tile changes.
+  const glowMat = keep(new THREE.MeshBasicMaterial({ vertexColors: true }));
+  const TILE = 24, tiles = new Map(), tileOf = new Map(), dirtyTiles = new Set();
+  let staticDirty = 0;
+  const rebuildTile = key => {
+    const T0 = tiles.get(key); if (!T0) return;
+    for (const m of T0.meshes) { group.remove(m); m.geometry.dispose(); }
+    T0.meshes = [];
+    const L = newArr(), Gl = newArr();
+    for (const i of T0.list) { const b = map.boxes[i]; if (b && !(b.f & 4)) pushBox((b.f & 2) ? Gl : L, b, (b.f & 2) ? 1 : shadeK(i)); }
+    for (const [A, mat] of [[L, litMat], [Gl, glowMat]]) {
+      if (!A.idx.length) continue;
+      const m = new THREE.Mesh(toGeo(A), mat); m.castShadow = mat === litMat; m.receiveShadow = true;
+      group.add(m); T0.meshes.push(m);
+    }
+  };
+  // things falling down: each is a temporary mesh that drops and is then removed
+  const falling = [];
   return {
     group, sky,
-    update(t) { clouds.position.x = (t * 1.5) % 120; },
-    // make box i of map.boxes vanish (its corners are all pulled to one far-away point)
+    update(t) {
+      clouds.position.x = (t * 1.5) % 120;
+      if (staticDirty) { // hidden boxes: upload the changed corners once a frame, not once per box
+        if (staticDirty & 1) litGeo.attributes.position.needsUpdate = true;
+        if ((staticDirty & 2) && glowGeo) glowGeo.attributes.position.needsUpdate = true;
+        staticDirty = 0;
+      }
+      let n = 0;
+      for (const key of dirtyTiles) { rebuildTile(key); dirtyTiles.delete(key); if (++n >= 8) break; }
+      const now = performance.now();
+      for (let k = falling.length - 1; k >= 0; k--) {
+        const f = falling[k], s = (now - f.t0) / 1000, d = Math.min(f.drop, 12 * s * s);
+        f.mesh.position.y = -d;
+        if (s * 1000 >= f.ms + 60) { group.remove(f.mesh); f.mesh.geometry.dispose(); falling.splice(k, 1); }
+      }
+    },
+    // make box i of map.boxes vanish
     hide(i) {
-      const r = ranges[i], geo = r && (r[0] ? glowGeo : litGeo);
+      const key = tileOf.get(i);
+      if (key !== undefined) { const T0 = tiles.get(key); if (T0) T0.list.delete(i); dirtyTiles.add(key); tileOf.delete(i); return; }
+      const r = i < nStatic ? ranges[i] : null, geo = r && (r[0] ? glowGeo : litGeo);
       if (!geo) return;
       const p = geo.attributes.position;
       for (let k = 0; k < r[2]; k++) p.setXYZ(r[1] + k, 0, -500, 0);
-      p.needsUpdate = true;
+      ranges[i] = null; staticDirty |= r[0] ? 2 : 1;
     },
-    dispose() { for (const o of trash) o.dispose(); clouds.dispose(); },
+    // show box i of map.boxes (just added)
+    add(i) {
+      const b = map.boxes[i]; if (!b) return;
+      const key = Math.floor((b.x0 + b.x1) / 2 / TILE) + ',' + Math.floor((b.z0 + b.z1) / 2 / TILE);
+      let T0 = tiles.get(key); if (!T0) { T0 = { list: new Set(), meshes: [] }; tiles.set(key, T0); }
+      T0.list.add(i); tileOf.set(i, key); dirtyTiles.add(key);
+    },
+    // boxes (indices) that broke loose: draw a copy of them falling `drop` metres over `ms` milliseconds
+    fall(idx, drop, ms) {
+      const L = newArr();
+      for (const i of idx) { const b = map.boxes[i]; if (b) pushBox(L, b, shadeK(i)); }
+      if (!L.idx.length) return;
+      const mesh = new THREE.Mesh(toGeo(L), litMat); mesh.castShadow = true;
+      group.add(mesh); falling.push({ mesh, drop, ms, t0: performance.now() });
+    },
+    dispose() {
+      for (const o of trash) o.dispose(); clouds.dispose();
+      for (const T0 of tiles.values()) for (const m of T0.meshes) m.geometry.dispose();
+      for (const f of falling) f.mesh.geometry.dispose();
+    },
   };
 }
 

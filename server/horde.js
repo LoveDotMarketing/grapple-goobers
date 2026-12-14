@@ -5,7 +5,7 @@
 //   plain + big: run up and bite          bat: flies straight at you, over buildings
 //   hopper: leaps at you and on to roofs   boomer: runs up and explodes   spitter: spits slow blobs from a distance
 import { HORDE, SPIT, GREM_AFFIX, GREM_SIZE, affixBit, gremName } from '../shared/constants.js';
-import { SKILLS } from './bots.js';
+import { SKILLS, LEVELS } from './bots.js';
 import { hurtMob, touch, rollAffixes } from './monsters.js';
 
 export const HORDE_MAX_ALIVE = 40; // gremlins on the map at once on wave 1 (4 more each wave, up to 60)
@@ -14,7 +14,7 @@ const A = Object.fromEntries(GREM_AFFIX.map(a => [a.key, affixBit(a.key)]));
 const maxAlive = wave => Math.min(60, HORDE_MAX_ALIVE + 4 * Math.max(0, wave - 1));
 const PORTAL_MS = 1100; // how long a spawn portal is open before the gremlin steps out
 const FLOW_EVERY = 400, SPAWN_EVERY = 350, WAVE_GAP = 4000, BITE_EVERY = 900, FAR = 65535;
-const HOP_GRAV = 22, HOP_RANGE = 12, HOP_EVERY = 1700, FUSE = 700, SPIT_EVERY = 2300, SPIT_RANGE = 17, SPIT_HIT = 0.55;
+const STEP = 0.95, DROP = 9, HOP_GRAV = 22, HOP_RANGE = 12, HOP_EVERY = 1700, FUSE = 700, SPIT_EVERY = 2300, SPIT_RANGE = 17, SPIT_HIT = 0.55;
 
 const skillOf = G => SKILLS[G.settings.skill] || SKILLS.normal;
 const fighters = G => { let n = 0; for (const e of G.ents.values()) if (e.ws || e.bot) n++; return Math.max(1, n); };
@@ -37,27 +37,36 @@ function pickType(wave) {
   return 0;
 }
 
+// "How many steps to the nearest Goober" for every node (square and floor) of the walking grid.
+// Worked out backwards from the Goobers: a node gets a number if one of its moves leads to a node that has one.
 function buildFlow(G) {
-  const H = G.horde, nav = G.nav, n = nav.n, bl = nav.blocked;
-  if (H.nav !== nav) { H.nav = nav; H.dist = new Uint16Array(n * n); H.q = new Int32Array(n * n); }
-  const dist = H.dist, q = H.q;
+  const H = G.horde, nav = G.nav, N = nav.N * LEVELS;
+  if (!H.dist || H.dist.length !== N) { H.dist = new Uint16Array(N); H.q = new Int32Array(N); H.nb = []; }
+  const dist = H.dist, q = H.q, nb = H.nb;
   dist.fill(FAR);
   let head = 0, tail = 0;
   for (const e of G.ents.values()) {
     if (!e.alive) continue;
-    const c = nav.open(e.x, e.z);
-    if (c >= 0 && dist[c] === FAR) { dist[c] = 0; q[tail++] = c; }
+    const k = nav.open(e.x, e.y, e.z);
+    if (k >= 0 && dist[k] === FAR) { dist[k] = 0; q[tail++] = k; }
   }
+  // moves are not all two-way (you can drop down a hole but not jump back up), so look at the moves INTO each node:
+  // from every neighbouring node, see whether one of its moves lands here
+  const n = nav.n, NN = nav.N, fl = nav.floor, st = nav.state;
   while (head < tail) {
-    const c = q[head++], cx = c % n, cz = (c / n) | 0, d = dist[c] + 1;
+    const k = q[head++], c = k % NN, cx = c % n, cz = (c / n) | 0, d = dist[k] + 1, fk = fl[k], sk = st[k];
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dz) continue;
       const nx = cx + dx, nz = cz + dz;
       if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
-      const ni = nx + nz * n;
-      if (bl[ni] || dist[ni] !== FAR) continue;
-      if (dx && dz && (bl[nx + cz * n] || bl[cx + nz * n])) continue; // no squeezing diagonally past corners
-      dist[ni] = d; q[tail++] = ni;
+      for (let l = 0; l < LEVELS; l++) {
+        const j = nx + nz * n + l * NN;
+        if (dist[j] !== FAR || st[j] === 2) continue;
+        const fj = fl[j], up = fk - fj; // the move j -> k (the same rule as NavGrid.next)
+        if (Math.abs(up) <= STEP ? sk !== 0 : !(up < 0 && -up <= DROP)) continue;
+        if (dx && dz && (!nav.flat(cx + nz * n, fj) || !nav.flat(nx + cz * n, fj))) continue;
+        dist[j] = d; q[tail++] = j;
+      }
     }
   }
 }
@@ -72,16 +81,15 @@ function pickSpot(G) {
     for (const e of G.ents.values()) if (e.alive) d = Math.min(d, Math.hypot(e.x - s.x, e.z - s.z));
     if (d > bd) { bd = d; best = s; }
   }
-  const c = G.nav.open(best.x + (Math.random() - 0.5) * 3, best.z + (Math.random() - 0.5) * 3);
-  if (c < 0) return null;
-  const n = G.nav.n;
-  return [(c % n) + 0.5 - G.nav.half, ((c / n) | 0) + 0.5 - G.nav.half];
+  const k = G.nav.open(best.x + (Math.random() - 0.5) * 3, best.y + 1, best.z + (Math.random() - 0.5) * 3);
+  if (k < 0) return null;
+  return G.nav.pos(k); // [x, z, floor height]
 }
 // A gremlin is on its way: a portal opens where it will appear, so everyone can see it coming. It steps out a second later.
 function openPortal(G, type, now, big, api) {
   const at = pickSpot(G); if (!at) return false;
   G.horde.pending.push({ at, when: now + PORTAL_MS, type, big });
-  api.cast({ t: 'portal', x: r1(at[0]), y: r1(G.world.groundH(at[0], at[1])), z: r1(at[1]), ms: PORTAL_MS, big });
+  api.cast({ t: 'portal', x: r1(at[0]), y: r1(at[2]), z: r1(at[1]), ms: PORTAL_MS, big });
   return true;
 }
 // big: 0 = an ordinary gremlin (which may still roll elite), 2 = a mini boss. at = [x, z]. small = a little one from a Splitting gremlin.
@@ -95,7 +103,7 @@ function spawnOne(G, type, now, big, at, small = false) {
   let hp = T.hp * (1 + 0.12 * (H.wave - 1)) * (big === 2 ? 9 : big === 1 ? 1.4 : 1) * (small ? 0.5 : 1);
   if (aff & A.tough) hp *= 2.2;
   hp = Math.round(hp);
-  const gy = G.world.groundH(x, z);
+  const gy = at.length > 2 && at[2] === at[2] ? at[2] : G.nav.floorAt(x, 1, z);
   const m = {
     mob: true, horde: type, id: G.nextMob++, name: 'a ' + gremName(type, aff, big), x, y: T.fly ? gy + 3 : gy, z, yaw: Math.random() * 6.28,
     r: T.r * size, h: T.h * size, aimY: T.h * size * 0.55, spd: T.spd * (0.9 + Math.random() * 0.2) * (aff & A.swift ? 1.5 : 1) * (big === 2 ? 0.9 : 1) * (1 + Math.min(0.35, 0.015 * Math.max(0, H.wave - 1))), // a touch faster every wave
@@ -138,40 +146,43 @@ function boom(G, m, api, byId) {
 
 // walk one step along the shared route map (or straight at the target when right next to it)
 function walk(G, m, tgt, dt, i) {
-  const H = G.horde, nav = G.nav, n = nav.n, half = nav.half, bl = nav.blocked, dist = H.dist, mobs = G.mobs;
+  const H = G.horde, nav = G.nav, dist = H.dist, mobs = G.mobs, nb = H.nb2 || (H.nb2 = []);
   let wx = 0, wz = 0;
-  const cx = Math.floor(m.x + half), cz = Math.floor(m.z + half), c = cx + cz * n;
-  const here = cx >= 0 && cz >= 0 && cx < n && cz < n ? dist[c] : FAR;
-  if (tgt && (here <= 1 || here === FAR)) {
+  const k = nav.nodeAt(m.x, m.y, m.z), here = k >= 0 ? dist[k] : FAR;
+  if (tgt && (here <= 1 || here === FAR) && Math.abs(tgt.y - m.y) < 2.5) {
     const dx = tgt.x - m.x, dz = tgt.z - m.z, d = Math.hypot(dx, dz);
     if (d > m.r + 0.5) { wx = dx / d; wz = dz / d; }
-  } else if (here !== FAR) { // step to the neighbour square that is closest to a Goober
-    let bd = here, bx = 0, bz = 0;
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      if (!dx && !dz) continue;
-      const nx = cx + dx, nz = cz + dz;
-      if (nx < 0 || nz < 0 || nx >= n || nz >= n) continue;
-      const ni = nx + nz * n;
-      if (dist[ni] >= bd) continue;
-      if (dx && dz && (bl[nx + cz * n] || bl[cx + nz * n])) continue;
-      bd = dist[ni]; bx = dx; bz = dz;
-    }
-    if (bx || bz) {
-      const tx = cx + bx + 0.5 - half, tz = cz + bz + 0.5 - half, dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz) || 1;
+  } else if (here !== FAR) { // step to the neighbouring node that is closest to a Goober
+    let bd = here, bj = -1;
+    nav.next(k, nb);
+    for (let t = 0; t < nb.length; t += 2) { const j = nb[t]; if (dist[j] < bd) { bd = dist[j]; bj = j; } }
+    if (bj >= 0) {
+      const p = nav.pos(bj), dx = p[0] - m.x, dz = p[1] - m.z, d = Math.hypot(dx, dz) || 1;
       wx = dx / d; wz = dz / d;
     }
   }
   [wx, wz] = spread(mobs, m, i, wx, wz);
-  const l = Math.hypot(wx, wz);
+  steer(G, m, wx, wz, dt, here === FAR);
+}
+// move a walking gremlin (wish direction wx, wz) and keep it on the floor: it walks up steps and falls down holes
+function steer(G, m, wx, wz, dt, loose) {
+  const nav = G.nav, l = Math.hypot(wx, wz);
   if (l > 1) { wx /= l; wz /= l; }
   if (l > 0.05) {
-    const step = m.spd * (m.slowK || 1) * dt, nx = m.x + wx * step, nz = m.z + wz * step; // slowK: chilled gremlins are slower
-    const free = (x, z) => { const ix = Math.floor(x + half), iz = Math.floor(z + half); return ix >= 0 && iz >= 0 && ix < n && iz < n && !bl[ix + iz * n]; };
-    if (here === FAR || free(nx, m.z)) m.x = nx;
-    if (here === FAR || free(m.x, nz)) m.z = nz;
+    const step = m.spd * (m.slowK || 1) * (m.rush || 1) * dt, nx = m.x + wx * step, nz = m.z + wz * step;
+    // may it go there? a clear floor no higher than a step, or anywhere lower (it drops)
+    const ok = (x, z) => { const c = nav.cellOf(x, z); if (c < 0) return false; for (let L = 0; L < LEVELS; L++) { const j = c + L * nav.N, f = nav.floor[j]; if (nav.state[j] === 2) continue; if (f - m.y <= STEP && (nav.state[j] === 0 || f < m.y - 0.7)) return true; } return false; };
+    if (loose || ok(nx, m.z)) m.x = nx;
+    if (loose || ok(m.x, nz)) m.z = nz;
     m.yaw = Math.atan2(-wx, -wz);
   }
-  m.y = G.world.groundH(m.x, m.z);
+  fall(G, m, dt);
+}
+// stand on the floor, or fall to it
+function fall(G, m, dt) {
+  const f = G.nav.floorAt(m.x, m.y, m.z);
+  if (f < m.y - 0.05) { m.vy = (m.vy || 0) - HOP_GRAV * dt; m.y = Math.max(f, m.y + m.vy * dt); if (m.y === f) m.vy = 0; }
+  else { m.y = f; m.vy = 0; }
 }
 // don't stand inside each other
 function spread(mobs, m, i, wx, wz) {
@@ -201,7 +212,7 @@ function fly(G, m, tgt, dt, i) {
   }
   const [sx, sz] = spread(G.mobs, m, i, 0, 0), step = m.spd * (m.slowK || 1) * dt;
   m.x += (dx + sx * 0.5) * step; m.y += dy * step; m.z += (dz + sz * 0.5) * step;
-  m.y = Math.max(W.groundH(m.x, m.z) + 0.8, Math.min(70, m.y));
+  m.y = Math.max(G.nav.floorAt(m.x, m.y, m.z) + 0.8, Math.min(70, m.y));
   m.yaw = Math.atan2(-ax, -az);
 }
 
@@ -220,10 +231,11 @@ function hop(G, m, tgt, dt, now, i) {
     }
     const lim = W.half - 1;
     m.x = Math.max(-lim, Math.min(lim, m.x)); m.z = Math.max(-lim, Math.min(lim, m.z));
-    if (m.y < W.groundH(m.x, m.z)) { m.y = W.groundH(m.x, m.z); m.air = false; m.vx = m.vy = m.vz = 0; }
+    const fl = W.floorAt(m.x, m.y + 0.3, m.z);
+    if (m.y < fl) { m.y = fl; m.air = false; m.vx = m.vy = m.vz = 0; }
     return;
   }
-  const c = nav.cellOf(m.x, m.z), perched = m.y > W.groundH(m.x, m.z) + 0.3 || c < 0 || nav.blocked[c]; // on a roof or a prop: can only leap from here
+  const k = nav.nodeAt(m.x, m.y, m.z), perched = k < 0 || m.y > nav.floor[k] + 0.3 || nav.state[k] === 2; // on a roof or a prop: can only leap from here
   const up = tgt ? tgt.y - m.y : 0;
   if (tgt && now >= m.hopAt && (perched || (m.nearD < HOP_RANGE && (m.nearD > 3.5 || up > 1.2)))) {
     const dx = tgt.x - m.x, dz = tgt.z - m.z, d = Math.hypot(dx, dz) || 1, reach = Math.min(d, HOP_RANGE);

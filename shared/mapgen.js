@@ -4,8 +4,13 @@
 // a backrooms maze, or pure weirdness.
 import { RNG } from './rng.js';
 import { SIZES } from './constants.js';
+import { subtractAll, overlaps } from './carve.js';
 
-export const PLOT = 26, ROAD = 8, SLAB = 0.16, FLOOR = 0.2, STORY = 3.6, GEN_VERSION = 2;
+export const PLOT = 26, ROAD = 8, SLAB = 0.16, FLOOR = 0.2, STORY = 3.6, GEN_VERSION = 3;
+// Underground (version 3 on): the ground is solid boxes you can blow up, down to bedrock at BED.
+// Sewer tunnels run under every street: floor at TF, ceiling at TC, TW either side of the middle of the street.
+export const BED = -10, TF = -6.4, TC = -2.2, TW = 2.2, ROOM_C = -2.6;
+const F_GROUND = 16;
 
 const THEMES = [
   { name: 'Candy Day', skyTop: 0x3f9dff, skyBot: 0xcfeaff, road: 0x5b6170, line: 0xffe066, walk: 0xd9d4c8, grass: 0x6fd36b, hill: 0x58c257, floor: 0xc9a27a,
@@ -299,7 +304,8 @@ export function generateMap(seed, size) {
     hills.push({ x: r3(mx), z: r3(mz), r: 5.2, h: r3(mh) });
     boost(mx, mh + 0.35, mz);
     const px = cx - sx * 7, pz = cz - sz * 7;
-    B(px - 2.6, SLAB, pz - 2.2, px + 2.6, SLAB + 0.03, pz + 2.2, 0x4cc9f0, 1);
+    if (P.room) UG.sink = (UG.sink || []).concat([{ x: px, z: pz }]); // the pond has drained into the room below: a sinkhole
+    else B(px - 2.6, SLAB, pz - 2.2, px + 2.6, SLAB + 0.03, pz + 2.2, 0x4cc9f0, 1);
     for (let k = 0; k < 9; k++) {
       const x = R.f(P.x0 + 2.4, P.x1 - 2.4), z = R.f(P.z0 + 2.4, P.z1 - 2.4);
       if (Math.hypot(x - cx, z - cz) < 4.2 || Math.hypot(x - mx, z - mz) < 3 || (Math.abs(x - px) < 3.2 && Math.abs(z - pz) < 2.8)) continue;
@@ -568,6 +574,7 @@ export function generateMap(seed, size) {
     for (const du of [-1.4, 1.4]) for (const dv of [-0.95, 0.95]) bx(u + du - 0.35, v + dv - 0.12, u + du + 0.35, v + dv + 0.12, 0, 0.7, 0x222222, 1);
   }
 
+  const UG = { wells: [], holes: [], rooms: [] }; // what the underground needs to know about the streets and plots above it
   for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) addSpawn(roadC(i), roadC(j));
   for (let i = 0; i <= N; i++) for (let j = 0; j < N; j++) {
     const c = roadC(i), a = plotMin(j), mid = a + PLOT / 2;
@@ -575,8 +582,10 @@ export function generateMap(seed, size) {
       const Pt = (u, v) => vert ? [c + v, u] : [u, c + v];
       for (let s = a + 1; s < a + PLOT - 1; s += 3) { const [xa, za] = Pt(s, -0.08), [xb, zb] = Pt(s + 1.5, 0.08); B(xa, 0, za, xb, 0.03, zb, T.line, 1); }
       const [sx, sz] = Pt(mid, 0); addSpawn(sx, sz);
-      for (const q of [0.25, 0.75]) { const [bx, bz] = Pt(a + PLOT * q, 0); boost(bx, 0.35, bz); }
-      if (R.chance(0.45)) car(Pt, R.f(a + 6, a + PLOT - 6), R.chance(0.5) ? 2.4 : -2.4);
+      const well = R.chance(0.3), hole = R.chance(0.35); // a stairwell down to the sewer, and a manhole you can drop through
+      if (well) UG.wells.push({ Pt, a }); if (hole) UG.holes.push({ Pt, a });
+      for (const q of well ? [0.25] : [0.25, 0.75]) { const [bx, bz] = Pt(a + PLOT * q, 0); boost(bx, 0.35, bz); }
+      if (!well && R.chance(0.45)) { const side = R.chance(0.5) ? 2.4 : -2.4; car(Pt, R.f(hole && side < 0 ? a + 7.5 : a + 6, a + PLOT - 6), side); }
       if (i > 0 && i < N && R.chance(0.3)) {
         const y = R.pick([4.2, 7.8]), u = R.f(a + 5, a + PLOT - 5);
         const [xa, za] = Pt(u - 1.2, -ROAD / 2 - 2.4), [xb, zb] = Pt(u + 1.2, ROAD / 2 + 2.4);
@@ -603,6 +612,8 @@ export function generateMap(seed, size) {
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x0 = plotMin(i), z0 = plotMin(j), P = { x0, z0, x1: x0 + PLOT, z1: z0 + PLOT, cx: x0 + PLOT / 2, cz: z0 + PLOT / 2 };
     const kind = kinds[k++];
+    if (kind === 'backrooms' || R.chance(0.5)) UG.rooms.push({ P, kind, i, j, type: kind === 'backrooms' ? 'vault' : kind === 'park' ? R.pick(['vault', 'pool']) : R.pick(['vault', 'cavern', 'cavern', 'pool']) });
+    P.room = UG.rooms.length && UG.rooms[UG.rooms.length - 1].P === P;
     B(P.x0, 0, P.z0, P.x1, 0.15, P.z1, T.walk);
     B(P.x0 + 1.6, 0, P.z0 + 1.6, P.x1 - 1.6, SLAB, P.z1 - 1.6, INNER[kind]);
     for (const [lx, lz] of [[P.x0 + 0.7, P.z0 + 0.7], [P.x1 - 0.7, P.z1 - 0.7]]) {
@@ -636,10 +647,98 @@ export function generateMap(seed, size) {
     if (R.chance(0.5)) boost(x, y + 0.35, z); else if (R.chance(0.35)) gun(x, y + 0.15, z, R.pick([1, 2, 3, 4]));
   }
 
+  underground();
+
   // Safety net: with this many random things stacked up, now and then something ends up hanging right over a pickup.
   // Drop any pickup a Goober could not stand at.
   const roomAt = g => !boxes.some(b => !(b.f & 1) && g.x + 0.4 > b.x0 && g.x - 0.4 < b.x1 && g.z + 0.4 > b.z0 && g.z - 0.4 < b.z1 && g.y + 1.85 > b.y0 && g.y + 0.05 < b.y1);
   for (const list of [gunSpots, boostSpots]) for (let i = list.length - 1; i >= 0; i--) if (!roomAt(list[i])) list.splice(i, 1);
 
-  return { v: GEN_VERSION, seed, size, name, half, theme: T, kinds, boxes, hills, props, spawns, gunSpots, boostSpots };
+  return { v: GEN_VERSION, seed, size, name, half, bed: BED, theme: T, kinds, boxes, hills, props, spawns, gunSpots, boostSpots };
+
+  // ---------- the underground ----------
+  // Solid ground in three layers (road surface, dirt, rock) with tunnels, rooms and ways down cut out of it.
+  function underground() {
+    const dirt = shade(T.floor, 0.72), rock = 0x5b5566, conc = shade(T.walk, 0.8), lamp = 0xfff3b0, water = 0x2bd9ff;
+    let ground = [[-0.6, 0, T.road], [-4, -0.6, dirt], [BED, -4, rock]].map(([y0, y1, c]) => ({ x0: -half, y0, z0: -half, x1: half, y1, z1: half, c, f: F_GROUND }));
+    const voids = [], cuts = []; // voids: dug out of the ground; cuts: also cut out of whatever stands on top (holes to the surface)
+    const V = (x0, y0, z0, x1, y1, z1, list = voids) => list.push({ x0: Math.min(x0, x1), y0: Math.min(y0, y1), z0: Math.min(z0, z1), x1: Math.max(x0, x1), y1: Math.max(y0, y1), z1: Math.max(z0, z1) });
+    const lim = half - 1;
+    // sewers under every street, with a glowing water channel down the middle, lamps and a pipe
+    for (let i = 0; i <= N; i++) {
+      const c = roadC(i);
+      for (const vert of [false, true]) {
+        const Q = (u0, y0, v0, u1, y1, v1) => vert ? [c + v0, y0, u0, c + v1, y1, u1] : [u0, y0, c + v0, u1, y1, c + v1];
+        V(...Q(-lim, TF, -TW, lim, TC, TW));
+        V(...Q(-lim, TF - 0.5, -0.6, lim, TF, 0.6));
+        B(...Q(-lim, TF - 0.45, -0.6, lim, TF - 0.12, 0.6), water, 3);
+        B(...Q(-lim, TC - 0.75, TW - 0.4, lim, TC - 0.45, TW - 0.1), T.dark, 1);
+        for (let u = -lim + 5; u < lim; u += 10) if (Math.abs(((u + half) % (PLOT + ROAD)) - ROAD / 2) > 3) B(...Q(u - 0.35, TC - 0.08, -0.35, u + 0.35, TC, 0.35), lamp, 3);
+      }
+    }
+    // stairwells: steps down from the street into the sewer, on one side of the tunnel
+    const n = 14, d = 0.55, rise = -TF / n;
+    for (const { Pt, a } of UG.wells) {
+      const u0 = a + 14.5, [xa, za] = Pt(u0, 0.25), [xb, zb] = Pt(u0 + n * d, TW);
+      V(xa, TC - 0.05, za, xb, 0.05, zb);
+      for (let k = 0; k < n; k++) { const [x0, z0] = Pt(u0 + k * d, 0.25), [x1, z1] = Pt(u0 + (k + 1) * d, TW); B(x0, TF, z0, x1, -(k + 1) * rise, z1, conc); }
+      const [rx0, rz0] = Pt(u0 - 0.1, 0.1), [rx1, rz1] = Pt(u0 + n * d, 0.25); B(rx0, 0, rz0, rx1, 0.9, rz1, T.trim); // a little rail on the street side
+    }
+    // manholes: a square hole in the street; drop in (grapple back out)
+    for (const { Pt, a } of UG.holes) { const [xa, za] = Pt(a + 3.3, -2.0), [xb, zb] = Pt(a + 4.7, -0.7); V(xa, TC - 0.05, za, xb, 0.05, zb); }
+    // rooms under some plots, each with a corridor to the nearest sewer and something worth the trip
+    for (const Rm of UG.rooms) {
+      const { P } = Rm, x0 = P.x0 + 3, z0 = P.z0 + 3, x1 = P.x1 - 3, z1 = P.z1 - 3, cx = P.cx, cz = P.cz;
+      const side = R.i(0, 3); // which street the corridor goes to: 0 west, 1 east, 2 north, 3 south
+      // the corridor runs from the sewer all the way to the middle of the room (so it always meets a cavern's chambers)
+      if (side === 0) V(P.x0 - 4 + TW - 0.1, TF, cz - 1.3, cx, TF + 3, cz + 1.3);
+      else if (side === 1) V(cx, TF, cz - 1.3, P.x1 + 4 - TW + 0.1, TF + 3, cz + 1.3);
+      else if (side === 2) V(cx - 1.3, TF, P.z0 - 4 + TW - 0.1, cx + 1.3, TF + 3, cz);
+      else V(cx - 1.3, TF, cz, cx + 1.3, TF + 3, P.z1 + 4 - TW + 0.1);
+      if (Rm.type === 'cavern') {
+        // a few overlapping chambers: uneven ceilings, rock spikes and glowing crystals
+        const ch = [{ x0: cx - 5, z0: cz - 5, x1: cx + 5, z1: cz + 5 }];
+        for (let k = 0; k < 4; k++) { const w = R.f(5, 9), h = R.f(5, 9), x = R.f(x0 + w / 2, x1 - w / 2), z = R.f(z0 + h / 2, z1 - h / 2); ch.push({ x0: x - w / 2, z0: z - h / 2, x1: x + w / 2, z1: z + h / 2 }); }
+        for (const c of ch) V(c.x0, TF, c.z0, c.x1, R.f(-4.2, ROOM_C), c.z1);
+        for (let k = 0; k < 9; k++) {
+          const c = R.pick(ch), x = R.f(c.x0 + 0.8, c.x1 - 0.8), z = R.f(c.z0 + 0.8, c.z1 - 0.8);
+          if (Math.hypot(x - cx, z - cz) < 2.5) continue;
+          if (R.chance(0.5)) B(x - 0.35, TF, z - 0.35, x + 0.35, TF + R.f(1, 2.4), z + 0.35, shade(rock, 1.2));
+          else B(x - 0.25, TF, z - 0.25, x + 0.25, TF + R.f(0.5, 1.4), z + 0.25, R.pick(T.walls), 3);
+        }
+        gun(cx, TF + 0.15, cz, R.pick([2, 3, 4]));
+      } else {
+        V(x0, TF, z0, x1, ROOM_C, z1);
+        for (const px of [x0 + 6, x1 - 6]) for (const pz of [z0 + 6, z1 - 6]) B(px - 0.5, TF, pz - 0.5, px + 0.5, ROOM_C, pz + 0.5, conc); // pillars hold up the roof
+        for (let px = x0 + 3; px < x1; px += 7) for (let pz = z0 + 3; pz < z1; pz += 7) B(px - 0.3, ROOM_C - 0.08, pz - 0.3, px + 0.3, ROOM_C, pz + 0.3, lamp, 3);
+        if (Rm.type === 'pool') { // a sunken glowing pool in the middle, with stepping stones
+          V(cx - 5, TF - 1.2, cz - 4, cx + 5, TF, cz + 4);
+          B(cx - 5, TF - 1.1, cz - 4, cx + 5, TF - 0.3, cz + 4, water, 3);
+          for (const sx of [-2.6, 0, 2.6]) B(cx + sx - 0.6, TF - 1.2, cz - 0.6, cx + sx + 0.6, TF - 0.05, cz + 0.6, conc);
+          boost(cx, TF + 0.3, cz);
+          gun(x0 + 2, TF + 0.15, z0 + 2, R.pick([1, 2, 3, 4]));
+        } else {
+          for (let k = 0; k < 6; k++) crate(R.f(x0 + 1.5, x1 - 1.5), R.f(z0 + 1.5, z1 - 1.5), TF, R.f(0.9, 1.5));
+          gun(cx, TF + 0.15, cz, R.pick([1, 2, 3, 4]));
+          boost(x1 - 2, TF + 0.35, z1 - 2);
+        }
+      }
+    }
+    // sinkholes: where a park pond used to be, a hole goes straight down into the room below
+    for (const h of UG.sink || []) { V(h.x - 2.2, ROOM_C - 0.05, h.z - 2.2, h.x + 2.2, 6, h.z + 2.2, cuts); boost(h.x, TF + 0.35, h.z); }
+    // a few things to grab down in the sewers too
+    for (let i = 0; i <= N; i++) for (let j = 0; j < N; j++) if (R.chance(0.3)) {
+      const c = roadC(i), u = plotMin(j) + PLOT * 0.5, v = -1.4;
+      if (R.chance(0.5)) boost(c + v, TF + 0.35, u); else boost(u, TF + 0.35, c + v);
+    }
+    ground = subtractAll(ground, voids.concat(cuts), true);
+    // holes to the surface take whatever was standing there with them
+    if (cuts.length) {
+      const keep = subtractAll(boxes.splice(0), cuts);
+      boxes.push(...keep);
+      for (let k = props.length - 1; k >= 0; k--) if (cuts.some(c => props[k].x > c.x0 - 0.8 && props[k].x < c.x1 + 0.8 && props[k].z > c.z0 - 0.8 && props[k].z < c.z1 + 0.8)) props.splice(k, 1);
+    }
+    // and nothing may hang inside the holes we just dug (crates and steps are added after, so they stay)
+    for (const g of ground) boxes.push({ ...g, x0: r3(g.x0), y0: r3(g.y0), z0: r3(g.z0), x1: r3(g.x1), y1: r3(g.y1), z1: r3(g.z1) });
+  }
 }
