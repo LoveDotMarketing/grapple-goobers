@@ -769,7 +769,7 @@ const H = {
   },
   pick(m) {
     const p = S.pickups[m.i];
-    if (p) { p.setOn(false); fx.burst(p.p.x, p.p.y + 0.7, p.p.z, 10, [0xffffff, 0xffe066], 3, 0.5, 0.1, 3); }
+    if (p) { p.setOn(false); if (m.id) fx.burst(p.p.x, p.p.y + 0.7, p.p.z, 10, [0xffffff, 0xffe066], 3, 0.5, 0.1, 3); }
     if (m.k === 'l' && m.id) { // somebody grabbed a B-O-N-K letter
       if (m.id !== S.id) { UI.addFeed(`<b>${esc(nameOf(m.id))}</b> grabbed the letter ${'BONK'[m.l]}${m.done ? ' and spelled B-O-N-K!' : ''}`); return; }
       sfx.boost();
@@ -787,6 +787,11 @@ const H = {
       me.boosts[m.b] = performance.now() + m.ms;
       sfx.boost(); UI.announce('', `${BOOSTS[m.b].icon} ${BOOSTS[m.b].name}!`, 1700);
     }
+  },
+  drop(m) { // somebody (maybe you) dropped a gun with R
+    if (m.id !== S.id) return;
+    me.inv = m.inv; me.cur = -1; switchGun(m.cur); UI.hudWeapons(me.inv, me.cur);
+    sfx.tick(); UI.announce('', `Dropped the ${WEAPONS[m.w].name}`, 1200);
   },
   pon(m) {
     const p = S.pickups[m.i]; if (!p) return;
@@ -878,6 +883,7 @@ document.addEventListener('keydown', e => {
   K[e.code] = true;
   if (S.inRound && e.code.startsWith('Digit')) { const w = Number(e.code.slice(5)) - 1; if (w >= 0 && w < GUN_COUNT) switchGun(w); }
   if (S.phase === 'vote') { if (e.code === 'KeyY') vote(true); else if (e.code === 'KeyN') vote(false); }
+  if (S.inRound && e.code === 'KeyR' && me.alive) { if (me.cur > 0) send({ t: 'drop', w: me.cur }); else UI.announce('', 'You cannot drop the Pew Pew', 1200); }
   if (S.inRound && S.rogue && (e.code === 'KeyQ' || e.code === 'KeyE')) useAbility(e.code === 'KeyQ' ? 0 : 1);
   if (S.inRound && S.mode === 'boss' && !S.rogue && e.code === 'KeyK' && !S.skipped) { S.skipped = true; send({ t: 'skip' }); sfx.tick(); }
 });

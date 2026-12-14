@@ -41,6 +41,7 @@ Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need
 | Left click | Shoot (infinite ammo) |
 | Right click / E | Grapple zip - hold to fly to the spot, keep holding to hang there |
 | 1-5 / mouse wheel | Swap guns |
+| R | Drop the gun you are holding (not the pistol). It lies there for 45 seconds for anyone to grab |
 | Tab | Scores |
 | Esc | Menu (mouse speed, volume, shadows, cartoon outlines) |
 | K | Vote to skip a monster round |

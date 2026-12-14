@@ -177,6 +177,25 @@ function placeAtSpawn(e) {
 const spawnMsg = e => ({ t: 'spawn', id: e.id, x: e.x, y: e.y, z: e.z, yaw: e.yaw, inv: e.inv, cur: e.cur });
 
 // ---------------- rounds ----------------
+const DROP_SLOTS = 8, DROP_MS = Number(process.env.TEST_DROP_MS) || 45000; // dropped guns lie around for 45 seconds
+function dropGun(e, w, now) {
+  if (!e.alive || G.phase !== 'playing' || !Number.isInteger(w) || w <= 0 || w >= GUN_COUNT || !(e.inv & (1 << w)) || now < (e.dropAt || 0)) return; // the Pew Pew stays with you
+  let i = -1, old = Infinity;
+  for (let j = 0; j < G.pickups.length; j++) { // a free slot, or else the one that has been lying around longest
+    const p = G.pickups[j]; if (!p.drop) continue;
+    if (!p.on) { i = j; break; }
+    if (p.until < old) { old = p.until; i = j; }
+  }
+  if (i < 0) return;
+  e.dropAt = now + 250;
+  e.inv &= ~(1 << w);
+  if (e.cur === w) { e.cur = 0; while (e.cur < GUN_COUNT - 1 && !(e.inv & (1 << e.cur))) e.cur++; }
+  const h = G.world.raycast(e.x, e.y + 0.4, e.z, 0, -1, 0, 60), p = G.pickups[i];
+  p.t = w; p.x = e.x; p.z = e.z; p.y = (h ? h.y : G.world.groundH(e.x, e.z)) + 0.15; p.on = true; p.until = now + DROP_MS; p.by = e.id; // "by": no grabbing it back until you step away
+  cast({ t: 'drop', id: e.id, w, inv: e.inv, cur: e.cur });
+  cast({ t: 'pon', i, k: w, x: p.x, y: p.y, z: p.z });
+  if (e.rg) e.rgDirty = true;
+}
 function buildPickups() {
   G.pickups = [];
   const m = G.map, s = G.settings, bonus = G.fx === 'bonus'; // a bonus round has guns and boosts everywhere
@@ -186,6 +205,8 @@ function buildPickups() {
     // fixed spots: the map only knows the older guns, so every 4th spot holds the Rat-a-Tat
     spots.forEach((g, i) => G.pickups.push({ k: 'g', t: s.guns === 'random' ? 1 + rand(GUN_COUNT - 1) : i % 4 === 3 ? 4 : g.w, x: g.x, y: g.y, z: g.z, on: true, at: 0 }));
   }
+  // empty slots for guns that players drop (R); the pickup list is fixed for the round, so they are made up front
+  if (G.roundGun < 0) for (let i = 0; i < DROP_SLOTS; i++) G.pickups.push({ k: 'g', t: 1, x: 0, y: -50, z: 0, on: false, at: Infinity, drop: true, until: 0, by: 0 });
   const bs = shuffle(m.boostSpots.slice()).slice(0, Math.max(3, Math.round(m.boostSpots.length * (bonus ? 0.5 : 0.25))));
   for (const b of bs) G.pickups.push({ k: 'b', t: rand(3), x: b.x, y: b.y, z: b.z, on: true, at: 0 });
   if (G.rogue) { // B-O-N-K letters: two empty slots that the letter timer fills in, up on roofs and other high places
@@ -757,9 +778,11 @@ function doPickups(now) {
       }
       continue;
     }
+    if (p.drop && now >= p.until) { p.on = false; cast({ t: 'pick', i, id: 0 }); continue; } // a dropped gun nobody wanted fades away
     for (const e of G.ents.values()) {
       if (!e.alive) continue;
       const dx = e.x - p.x, dz = e.z - p.z, dy = e.y + 0.9 - p.y;
+      if (p.by === e.id) { if (dx * dx + dz * dz > 5 || Math.abs(dy) > 2.5) p.by = 0; continue; }
       if (dx * dx + dz * dz > 1.7 || Math.abs(dy) > 1.8) continue;
       if (p.k === 'l') { // a B-O-N-K letter
         if (!e.rg) continue;
@@ -784,7 +807,7 @@ function doPickups(now) {
         sendRg(e);
       } else if (p.k === 'g') {
         if (e.inv & (1 << p.t)) continue;
-        e.inv |= 1 << p.t; e.cur = p.t; p.on = false; p.at = now + (G.fx === 'bonus' ? 3000 : 6000);
+        e.inv |= 1 << p.t; e.cur = p.t; p.on = false; p.at = p.drop ? Infinity : now + (G.fx === 'bonus' ? 3000 : 6000);
         cast({ t: 'pick', i, id: e.id, k: 'g', w: p.t, inv: e.inv });
         if (e.rg) e.rgDirty = true;
       } else {
@@ -1016,6 +1039,7 @@ function onMessage(ws, m) {
       sendRg(e); cast(scores());
       break;
     }
+    case 'drop': dropGun(e, m.w, now); break; // R: leave a gun on the floor for somebody else
     case 'abil': { // rogue-like: use the ability on Q (0) or E (1)
       if (!e.rg || !e.alive || G.phase !== 'playing' || now < G.warmUntil || (m.s !== 0 && m.s !== 1)) return;
       let d = vec3(m.d) ? m.d : [0, 0, -1];
