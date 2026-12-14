@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { buildCharacter, animateCharacter, HEADS, TORSOS, LEGS } from './character.js';
 import { WEAPONS, BOOSTS, PART_COUNT } from '/shared/constants.js';
 import { sfx } from './audio.js';
+import { CLASSES } from '/shared/rogue.js';
+const CLS_ICON = Object.fromEntries(Object.entries(CLASSES).map(([k, C]) => [k, C.icon]));
 
 export const $ = id => document.getElementById(id);
 export const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -154,7 +156,7 @@ export function renderLobby(S) {
 
 // ---------------- scoreboards + HUD ----------------
 export function scoreTable(S, winners = [], final = false) {
-  const row = (p, cells) => `<tr class="${p.id === S.id ? 'me' : ''} ${winners.includes(p.id) ? 'win' : ''}"><td>${p.bot ? '🤖 ' : ''}${esc(p.name)}</td>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
+  const row = (p, cells) => `<tr class="${p.id === S.id ? 'me' : ''} ${winners.includes(p.id) ? 'win' : ''}"><td>${p.bot ? '🤖 ' : ''}${S.rogue && p.cls && CLS_ICON[p.cls] ? CLS_ICON[p.cls] + ' ' : ''}${esc(p.name)}</td>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
   if (S.rogue) { // rogue-like: score decides everything
     const list = [...S.roster.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
     return `<table class="sc"><tr><th>Goober</th><th>⭐ Score</th><th>Bonks this round</th><th>Oopsies</th><th>🪙 Gold</th></tr>` +

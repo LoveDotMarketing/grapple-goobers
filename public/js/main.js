@@ -5,7 +5,7 @@ import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MI
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { HordeView } from './horde.js';
 import * as RUI from './rogue.js';
-import { RG, ABILITIES, STATS, KIND_NAME, bodyStats, gunFor, abilityFor, augCount } from '/shared/rogue.js';
+import { RG, ABILITIES, STATS, CLASSES, KIND_NAME, bodyStats, gunFor, abilityFor, augCount } from '/shared/rogue.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE, setDetail } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
 import { FX, CONFETTI } from './fx.js';
@@ -79,7 +79,7 @@ const S = {
   // monster rounds: mode is 'pvp' or 'boss', fx is this round's twist ('bonus' or 'minis')
   dip: 0, mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), spits: new Map(),
   // rogue-like: rg = my build as the server sent it, st = my numbers worked out from it
-  rogue: false, ffa: false, kind: '', rg: null, st: bodyStats(null), shopEnd: 0, shopNext: null, wishX: 0, wishZ: 0, skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
+  rogue: false, ffa: false, kind: '', rg: null, show: new Map(), status: new Map(), patches: [], chillUntil: 0, st: bodyStats(null), shopEnd: 0, shopNext: null, wishX: 0, wishZ: 0, skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
 };
 const me = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false, grapple: null, grappleT: 0, yaw: 0, pitch: 0,
@@ -115,6 +115,7 @@ RUI.initShop({
   take: (src, i, to) => send({ t: src === 'draft' ? 'draft' : 'buy', i, to }),
   reroll: what => send({ t: 'reroll', what }),
   ready: () => send({ t: 'ready' }),
+  cls: k => send({ t: 'cls', k }),
   redraw: () => RUI.renderShop(S),
 });
 // the shop countdown ticks even though nothing is being drawn behind it
@@ -310,6 +311,46 @@ function updateHorde(dt, t) {
     else if (Math.random() < dt * 14) fx.spark(s.x, s.y, s.z, 0, 0.5, 0, 0.35, 0.1, 1, 0x38d9a9);
   }
 }
+// ---- drawing powers: orbs circling Goobers, static-field rings, soul glow, fire and frost on victims, burning trails ----
+const ORB_GEO = new THREE.SphereGeometry(0.24, 12, 10), ORB_MAT = new THREE.MeshBasicMaterial({ color: 0x9bf6ff });
+const ORB_RIM = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), new THREE.MeshBasicMaterial({ color: 0x2b1b4b, side: THREE.BackSide }));
+const AURA_GEO = new THREE.TorusGeometry(1, 0.035, 6, 48).rotateX(Math.PI / 2);
+const orbPool = [], auraPool = [];
+function updatePowerFx(dt, t, now) {
+  let oi = 0, ai = 0;
+  if (S.phase === 'playing' && S.rogue) {
+    const a0 = Date.now() / 1000 * 2.4; // the server spins its orbs by the same clock
+    for (const [id, sh] of S.show) {
+      const o = id === S.id ? (me.alive ? me : null) : S.players.get(id);
+      if (!o || !o.alive) continue;
+      for (let i = 0; i < sh.orbs; i++) {
+        let m = orbPool[oi]; if (!m) { m = orbPool[oi] = new THREE.Mesh(ORB_GEO, ORB_MAT); m.add(ORB_RIM.clone()); scene.add(m); }
+        const a = a0 + i * Math.PI * 2 / sh.orbs; m.position.set(o.x + Math.cos(a) * 2.3, o.y + 1 + Math.sin(t * 5 + i) * 0.12, o.z + Math.sin(a) * 2.3); m.visible = true; oi++;
+        if (Math.random() < dt * 12) fx.spark(m.position.x, m.position.y, m.position.z, 0, 0.3, 0, 0.3, 0.09, 0, 0x9bf6ff);
+      }
+      if (sh.aura) {
+        let m = auraPool[ai]; if (!m) { m = auraPool[ai] = new THREE.Mesh(AURA_GEO, new THREE.MeshBasicMaterial({ color: 0xfff3a8, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending })); scene.add(m); }
+        const k = (t * 1.3) % 1; m.position.set(o.x, o.y + 0.12, o.z); m.scale.setScalar(sh.aura * (0.75 + 0.25 * k)); m.material.opacity = 0.75 * (1 - k * 0.7); m.visible = true; ai++;
+        if (Math.random() < dt * 10) { const a = Math.random() * 6.28, r = Math.random() * sh.aura; fx.spark(o.x + Math.cos(a) * r, o.y + 0.2, o.z + Math.sin(a) * r, 0, 3, 0, 0.25, 0.08, 0, 0xfff3a8); }
+      }
+      if (sh.souls && Math.random() < dt * (2 + sh.souls * 2.5)) { const a = Math.random() * 6.28; fx.spark(o.x + Math.cos(a) * 0.5, o.y + 0.3 + Math.random() * 1.2, o.z + Math.sin(a) * 0.5, 0, 1.6, 0, 0.8, 0.1 + sh.souls * 0.008, -2, Math.random() < 0.5 ? 0xc65bff : 0xff5fa2); }
+    }
+    for (const [id, st] of S.status) {
+      if (st.burn < now && st.chill < now) { S.status.delete(id); continue; }
+      const o = posOf(id); if (!o || o.alive === false) continue;
+      const h = o.isMob ? o.h : 1.8, w = o.isMob ? o.r : 0.4;
+      if (st.burn > now && Math.random() < dt * 26) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + Math.random() * h, o.z + (Math.random() - 0.5) * w * 2, 0, 2.2, 0, 0.45, 0.14, -4, Math.random() < 0.5 ? 0xff8a1f : 0xffd23f);
+      if (st.chill > now && Math.random() < dt * 14) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + Math.random() * h, o.z + (Math.random() - 0.5) * w * 2, 0, -0.6, 0, 0.6, 0.1, 1, Math.random() < 0.5 ? 0x9bf6ff : 0xffffff);
+    }
+    for (let i = S.patches.length - 1; i >= 0; i--) {
+      const p = S.patches[i];
+      if (p.until < now) { S.patches.splice(i, 1); continue; }
+      if (Math.random() < dt * 9) fx.spark(p.x + (Math.random() - 0.5) * 1.4, p.y + 0.1, p.z + (Math.random() - 0.5) * 1.4, 0, 2.4, 0, 0.5, 0.16, -3, Math.random() < 0.6 ? 0xff5a3c : 0xffd23f);
+    }
+  }
+  for (; oi < orbPool.length; oi++) orbPool[oi].visible = false;
+  for (; ai < auraPool.length; ai++) auraPool[ai].visible = false;
+}
 const SPIT_GEO = new THREE.SphereGeometry(0.22, 10, 8), SPIT_MAT = new THREE.MeshBasicMaterial({ color: 0x5cf2c0 });
 function removeSpit(s) { scene.remove(s.mesh); S.spits.delete(s.id); }
 function clearSpits() { for (const s of [...S.spits.values()]) removeSpit(s); }
@@ -385,7 +426,7 @@ function startRound(m) {
   S.rogue = !!m.rg; S.ffa = !!m.ffa; S.kind = m.kind || '';
   if (!S.rogue) { S.rg = null; S.st = bodyStats(null); }
   UI.setMaxHp(S.st.maxHp); UI.show('rgHud', S.rogue); if (S.rogue) RUI.hudBuild(S);
-  me.abilAt = [0, 0]; me.frenzyUntil = 0;
+  me.abilAt = [0, 0]; me.frenzyUntil = 0; S.status.clear(); S.patches.length = 0; S.chillUntil = 0;
   loadMap(m.map);
   for (const p of S.pickups) { scene.remove(p.g); p.dispose(); }
   S.pickups = m.pickups.map(a => { const p = makePickup({ k: a[0], t: a[1], x: a[2], y: a[3], z: a[4], on: !!a[5] }); scene.add(p.g); return p; });
@@ -547,6 +588,34 @@ const H = {
     if (m.id === S.id && m.k === 'second') UI.announce('', '🪽 Second Wind! Run!', 1800);
     else if (m.id !== S.id && A && volAt(o.x, o.y, o.z) > 0.25) UI.addFeed(`${esc(nameOf(m.id))} used ${A.icon} ${esc(A.name)}`);
   },
+  // ---- powers: the server tells us what to draw ----
+  show(m) { S.show.clear(); for (const a of m.l) { S.show.set(a[0], { orbs: a[1], aura: a[2], souls: a[3], cls: a[4] }); const p = S.roster.get(a[0]); if (p) p.cls = a[4]; }
+    const mine = S.show.get(S.id); $('rgSoul').textContent = mine && mine.souls ? `🫙 ${mine.souls}` : ''; },
+  zap(m) { // chain lightning: a jagged bolt through each point
+    for (let i = 1; i < m.p.length; i++) {
+      const a = m.p[0], b = m.p[i]; let px = a[0], py = a[1], pz = a[2];
+      for (let k = 1; k <= 4; k++) {
+        const f = k / 4, j = k < 4 ? 0.7 : 0, x = a[0] + (b[0] - a[0]) * f + (Math.random() - 0.5) * j, y = a[1] + (b[1] - a[1]) * f + (Math.random() - 0.5) * j, z = a[2] + (b[2] - a[2]) * f + (Math.random() - 0.5) * j;
+        fx.tracer(px, py, pz, x, y, z, 0x9bf6ff); px = x; py = y; pz = z;
+      }
+      fx.burst(b[0], b[1], b[2], 8, [0x9bf6ff, 0xffffff, 0xfff3a8], 5, 0.35, 0.1);
+    }
+    sfx.zap(volAt(m.p[0][0], m.p[0][1], m.p[0][2]));
+  },
+  pboom(m) { // a power went bang. c: 1 fireworks, 2 lucky seven, 3 show-off nova, 4 meteor landing
+    const cols = m.c === 1 ? CONFETTI : m.c === 2 ? [0xffd23f, 0xffffff, 0xff5fa2] : m.c === 3 ? [0xc65bff, 0x9bf6ff, 0xffffff] : [0xff8a1f, 0xffd23f, 0x8d6e63];
+    const v = volAt(m.x, m.y, m.z);
+    fx.boom(m.x, m.y, m.z, m.r * 0.8, cols[0]);
+    fx.burst(m.x, m.y, m.z, m.c === 1 ? 70 : 30, cols, m.c === 1 ? 16 : 9, m.c === 1 ? 1.4 : 0.8, m.c === 1 ? 0.1 : 0.13, m.c === 1 ? 9 : 14);
+    if (m.c === 1) { sfx.firework(v); for (let i = 0; i < 3; i++) fx.burst(m.x + (Math.random() - 0.5) * 3, m.y + 1.5 + Math.random() * 2.5, m.z + (Math.random() - 0.5) * 3, 22, CONFETTI, 9, 1.1, 0.08, 6); }
+    else sfx.boom(Math.max(0.05, v * (m.c === 2 ? 0.45 : 0.8)));
+    if (me.alive && m.c === 4) { const d = Math.hypot(me.x - m.x, me.y - m.y, me.z - m.z); if (d < m.r * 2) S.shake = Math.min(1, S.shake + 0.6); }
+  },
+  status(m) { // someone is on fire or chilled for a while
+    const st = S.status.get(m.id) || { burn: 0, chill: 0 }; st[m.k] = performance.now() + m.ms; S.status.set(m.id, st);
+    if (m.id === S.id) { if (m.k === 'chill') { S.chillUntil = st.chill; UI.announce('', '❄️ Brain freeze! You are slowed', 1200); } else UI.announce('', '🔥 You are on fire!', 1200); }
+  },
+  patch(m) { if (S.patches.length < 160) S.patches.push({ x: m.x, y: m.y, z: m.z, until: performance.now() + m.ms }); },
   hboom(m) { // a boomer gremlin went off
     fx.boom(m.x, m.y, m.z, m.r * 0.85, 0xff5a3c);
     sfx.boom(Math.max(0.08, volAt(m.x, m.y, m.z)));
@@ -581,7 +650,7 @@ const H = {
     if (n) sfx.crumble(Math.max(0.1, volAt(x, y, z)));
   },
   kill(m) {
-    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : m.w === -3 ? '💦' : m.w === -4 ? '🧨' : '⚡'; // ⚡ laser eyes, 🦷 bite, 💦 spit, 🧨 boomer
+    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : m.w === -3 ? '💦' : m.w === -4 ? '🧨' : m.w === -6 ? '✨' : '⚡'; // ⚡ laser eyes, 🦷 bite, 💦 spit, 🧨 boomer, ✨ a power
     UI.addFeed(m.k === m.v ? `${esc(nameOf(m.v))} bonked themselves 🤦` : `<b>${esc(nameOf(m.k))}</b> ${icon} ${esc(nameOf(m.v))}`);
     if (m.v === S.id) die(m.k, m.w);
     else {
@@ -797,19 +866,19 @@ function updateMe(dt, now) {
     if (h && h.t > 2.5) { me.grapple = { x: h.x, y: h.y, z: h.z }; me.grappleT = 0; sfx.grapple(); }
     else sfx.nope();
   }
-  if (!wantG) { me.gHeld = false; if (me.grapple) { me.grapple = null; me.grappleReady = now + 350; } }
-  if (me.grapple && K.Space && !me.jumpHeld) { me.grapple = null; me.grappleReady = now + 350; me.vy += 6; }
+  if (!wantG) { me.gHeld = false; if (me.grapple) { me.grapple = null; me.grappleReady = now + 350 * S.st.grapple; } }
+  if (me.grapple && K.Space && !me.jumpHeld) { me.grapple = null; me.grappleReady = now + 350 * S.st.grapple; me.vy += 6; }
 
   const had = !!me.grapple, wasGround = me.onGround, py = me.y, pvy = me.vy, wasSlide = me.sliding, wallT0 = me.wallT, hop0 = me.airHop || 0;
   stepPlayer(S.world, me, {
     wx, wz, jump: !!K.Space, jumpPress: !!K.Space && !me.jumpHeld, crouch: S.locked && !!(K.KeyC || (!S.rogue && K.KeyQ)),
     airJumps: S.st.airJumps, airOk: !gStart,
-    speed: (now < me.boosts[0] ? BOOST_MUL[0] : 1) * S.st.speed,
+    speed: (now < me.boosts[0] ? BOOST_MUL[0] : 1) * S.st.speed * (now < S.chillUntil ? 0.65 : 1), // chilled = slowed by Brain Freeze
     jumpMul: (now < me.boosts[1] ? BOOST_MUL[1] : 1) * S.st.jump,
     grav: now < me.boosts[2] ? BOOST_MUL[2] : 1,
     hang: true,
   }, dt);
-  if (had && !me.grapple) me.grappleReady = now + 350;
+  if (had && !me.grapple) me.grappleReady = now + 350 * S.st.grapple;
   if (wasGround && K.Space && me.vy > 4 && !had) sfx.jump();
   me.duckK += ((me.duck ? 1 : 0) - me.duckK) * Math.min(1, dt * 14);
   if (me.wallT > wallT0) { // just kicked off a wall
@@ -903,7 +972,7 @@ function tryFire(now) {
     if (target) {
       const head = !target.isMob && ey > target.y + (target.flags & 64 ? 0.72 : 1.37);
       const lucky = W.crit && Math.random() < W.crit ? 2 : 1, hunt = target.isMob && S.rg ? Math.pow(1.4, augCount(S.rg.b, 'hunter')) : 1;
-      hits.set(target.id, (hits.get(target.id) || 0) + W.dmg * (head ? 1.5 : 1) * lucky * hunt);
+      hits.set(target.id, (hits.get(target.id) || 0) + W.dmg * (head ? S.st.head : 1) * lucky * hunt);
       fx.burst(ex, ey, ez, 4, CONFETTI, 3, 0.4, 0.08);
     } else if (wall) fx.burst(ex, ey, ez, 3, [0xffffff, 0xdddddd], 2.5, 0.3, 0.07);
   }
@@ -1038,7 +1107,7 @@ function updateHud(now) {
       }
     }
     if (S.rogue) RUI.hudCooldowns(now, me.abilAt, me.abilCd);
-    $('grapFill').style.width = (me.grapple ? 100 : clamp(1 - (me.grappleReady - now) / 350, 0, 1) * 100) + '%';
+    $('grapFill').style.width = (me.grapple ? 100 : clamp(1 - (me.grappleReady - now) / (350 * S.st.grapple), 0, 1) * 100) + '%';
     if (!me.alive && S.deathAt) $('dead').innerHTML = `💫 BONKED by ${esc(S.killer || '???')}!<br><small>Back in ${Math.max(0, Math.ceil((S.respawnAt - now) / 1000))}…</small>`;
     $('cross').style.display = me.alive ? '' : 'none';
     if (me.alive && (S.frameNo % 4) === 0) {
@@ -1071,6 +1140,7 @@ function frame(now) {
   }
   updateMobs(dt, t);
   updateHorde(dt, t);
+  updatePowerFx(dt, t, now);
   updateProjs(dt);
   for (const p of S.pickups) p.update(t);
   fx.update(dt);

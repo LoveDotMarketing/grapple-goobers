@@ -137,7 +137,7 @@ function walk(G, m, tgt, dt, i) {
   const l = Math.hypot(wx, wz);
   if (l > 1) { wx /= l; wz /= l; }
   if (l > 0.05) {
-    const step = m.spd * dt, nx = m.x + wx * step, nz = m.z + wz * step;
+    const step = m.spd * (m.slowK || 1) * dt, nx = m.x + wx * step, nz = m.z + wz * step; // slowK: chilled gremlins are slower
     const free = (x, z) => { const ix = Math.floor(x + half), iz = Math.floor(z + half); return ix >= 0 && iz >= 0 && ix < n && iz < n && !bl[ix + iz * n]; };
     if (here === FAR || free(nx, m.z)) m.x = nx;
     if (here === FAR || free(m.x, nz)) m.z = nz;
@@ -171,7 +171,7 @@ function fly(G, m, tgt, dt, i) {
     else { dx *= 0.15; dz *= 0.15; dy = 1; }
     const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l;
   }
-  const [sx, sz] = spread(G.mobs, m, i, 0, 0), step = m.spd * dt;
+  const [sx, sz] = spread(G.mobs, m, i, 0, 0), step = m.spd * (m.slowK || 1) * dt;
   m.x += (dx + sx * 0.5) * step; m.y += dy * step; m.z += (dz + sz * 0.5) * step;
   m.y = Math.max(W.groundH(m.x, m.z) + 0.8, Math.min(70, m.y));
   m.yaw = Math.atan2(-ax, -az);

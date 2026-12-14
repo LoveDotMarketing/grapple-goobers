@@ -2,6 +2,7 @@
 // skill-based wobble, and the occasional grapple zip.
 import { stepPlayer, EYE } from '../shared/physics.js';
 import { BOOST_MUL, WEAPONS } from '../shared/constants.js';
+import { bodyStats } from '../shared/rogue.js';
 
 // Bot difficulty levels, easiest first.
 //   jit   - how wobbly their aim is (bigger = they miss more)
@@ -277,7 +278,7 @@ export function updateBot(b, G, dt, now, live, api) {
   const had = !!b.grapple;
   stepPlayer(G.world, b, {
     wx, wz, jump,
-    speed: (now < b.boosts[0] ? BOOST_MUL[0] : 1) * sk.spd,
+    speed: (now < b.boosts[0] ? BOOST_MUL[0] : 1) * sk.spd * (b.slowK || 1) * (b.rg ? bodyStats(b.rg).speed : 1),
     jumpMul: now < b.boosts[1] ? BOOST_MUL[1] : 1,
     grav: now < b.boosts[2] ? BOOST_MUL[2] : 1,
     hang: false,

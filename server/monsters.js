@@ -88,16 +88,19 @@ export function hurtMob(G, m, byId, amt, w, api) {
   // each gun has a job: rockets and grenades hurt giants more, the shotgun shreds minis
   const horde = m.horde !== undefined;
   if (horde) { /* gremlins take plain damage */ } else if (!m.mini && (w === 2 || w === 3)) amt *= 1.5; else if (m.mini && w === 1) amt *= 2;
+  const by = G.ents.get(byId);
+  if (by && w >= 0 && api.preHit) amt = api.preHit(by, m, amt); // rogue-like powers that ride on gun hits
+  if (!m.alive) return;
   amt = Math.min(Math.round(amt), m.hp);
   if (!(amt > 0)) return;
   m.hp -= amt;
-  const by = G.ents.get(byId);
   if (by && !m.mini) by.dmg += amt;
   if (by && api.onMobHurt) api.onMobHurt(by, m, amt, w);
   api.cast({ t: 'dmg', to: m.id, by: byId, a: amt, hp: m.hp });
   if (m.hp > 0) return;
   m.alive = false; m.laser = 0; m.tgt = null; m.killer = byId;
   api.cast({ t: 'mdead', id: m.id, by: byId, w });
+  if (by && api.onMobBonk) api.onMobBonk(by, m);
   if (horde) { if (by) { by.kills++; by.total++; G.scoreDirty = true; if (api.onMobKill) api.onMobKill(by, m); } } // a gremlin counts as a bonk
   else if (m.mini) {
     m.respawnAt = Date.now() + MINI_RESPAWN;
@@ -158,7 +161,7 @@ function bossMove(G, m, dt, now) {
     if (!best) { m.wantYaw = Math.atan2(-(tgt.x - m.x), -(tgt.z - m.z)); return; }
     m.next = best;
   }
-  const tx = roadC(G, m.next[0]), tz = roadC(G, m.next[1]), dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz), step = m.spd * dt;
+  const tx = roadC(G, m.next[0]), tz = roadC(G, m.next[1]), dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz), step = m.spd * (m.slowK || 1) * dt;
   if (d <= step) { m.x = tx; m.z = tz; m.ni = m.next[0]; m.nj = m.next[1]; m.next = null; }
   else { m.x += dx / d * step; m.z += dz / d * step; m.wantYaw = Math.atan2(-dx, -dz); }
   m.y = G.world.groundH(m.x, m.z);
@@ -173,7 +176,7 @@ function miniMove(G, m, dt, now) {
     m.pi = m.path && m.path.length > 1 ? 1 : 0;
   }
   if (!m.path || m.pi >= m.path.length) return;
-  const p = m.path[m.pi], dx = p[0] - m.x, dz = p[1] - m.z, d = Math.hypot(dx, dz), step = m.spd * dt;
+  const p = m.path[m.pi], dx = p[0] - m.x, dz = p[1] - m.z, d = Math.hypot(dx, dz), step = m.spd * (m.slowK || 1) * dt;
   if (d < 0.4) { m.pi++; return; }
   m.x += dx / d * Math.min(step, d); m.z += dz / d * Math.min(step, d);
   if (!m.laser) m.wantYaw = Math.atan2(-dx, -dz);

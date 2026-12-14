@@ -81,7 +81,7 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
 - **A free pick** before every round: choose one of three things, for nothing.
 - **Re-rolls** (🎲) swap the free picks or the shop offers for new ones. You start with one, get one more each round,
   and can find more as glowing 🎲 icons on the map. With none left, new shop offers cost 25 gold.
-- **The shop** opens for 30 seconds before every round (press "I am ready" to skip the wait when everyone is done).
+- **The shop** opens for 45 seconds before every round (press "I am ready" to skip the wait when everyone is done).
   It offers six things, different for each Goober, and new offers cost 25 gold:
   - **Guns** (90 gold).
   - **Gun modifiers** (110): go on one gun, three different ones per gun, and the same one again stacks. Rapid Fire, Heavy Rounds, Lucky Shots, Leech, Big Bang, Steady Aim.
@@ -90,6 +90,15 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
   - **Ability modifiers** (90): go on one ability, three different ones per ability, and the same one again stacks. Quick, Mighty, Soothing.
   - **Augments** (160): change your Goober, and stack when you get one again. Thick Skin, Zoomy Legs, Regrow, Spiky, Gold Magnet, Glass Cannon, Vampire,
     Second Wind, Air Hop, Parting Gift, Fidgety, Gremlin Hunter.
+- **Powers** (180 gold, or a free pick): "when this happens, do that" effects that are built to feed each other, and they stack.
+  Hits can start fires (Hot Shots), chill (Brain Freeze) and arc lightning (Chain Lightning). Bonks set off Fireworks, which
+  can bonk more things. Moving fast leaves a Comet Trail, big falls make a Meteor Landing, abilities trigger Show-off novas.
+  Orbitals and Static Field hurt whatever gets close. Momentum, Last Laugh, Soul Jar and Dragon Hoard make your guns hit harder
+  for going fast, being hurt, bonking a lot, or hoarding gold. Lucky Seven makes every 7th hit a triple.
+  Burning spreads when its victim is bonked; chilled enemies are slower and take a quarter more damage from powers.
+- **Classes:** in the shop before round 3 everyone chooses one, for keeps (no choice = a random one). Bruiser (tough, body powers
+  stronger), Speedster (fast, extra air hop), Elementalist (fire, frost and lightning stronger), Sharpshooter (gun damage and
+  headshots), Wizard (better abilities), Tycoon (gold, cheaper shop, re-rolls), Reaper (heals on bonks, built-in Soul Jar).
 - **Little permanent bonuses** (glowing icons on the map): +6 max health, +2% speed, +3% damage, +3% fire speed, +3% jump.
 - **Your build** is shown next to the shop, and under the scores when you hold **Tab** in a round. The corner of the
   screen shows your gold, score and the two ability keys with their cooldowns.

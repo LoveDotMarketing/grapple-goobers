@@ -1,0 +1,167 @@
+// Rogue-like "powers": WHEN something happens, DO something flashy. They are written to feed each other:
+// hits start fires and lightning, bonks set off fireworks, fireworks bonk more things, and so on.
+// Everything here runs on the server. The browser only gets short messages to draw the show.
+import { POWERS, powCount, powMul, bodyStats } from '../shared/rogue.js';
+import { hurtMob } from './monsters.js';
+
+const POW_W = -6;             // "gun number" used for damage done by a power (so it cannot trigger hit powers again)
+const r1 = v => Math.round(v * 10) / 10;
+const lvl = (e, k) => {       // how many copies of power k this Goober has (some classes come with one built in)
+  const b = e.rg; if (!b) return 0;
+  return powCount(b, k) + ((k === 'burn' && b.cls === 'pyro') || (k === 'showoff' && b.cls === 'wizard') || (k === 'soul' && b.cls === 'reaper') ? 1 : 0);
+};
+const mul = (e, k) => powMul(e.rg, k) * bodyStats(e.rg).dmg;
+const dur = e => e.rg && e.rg.cls === 'pyro' ? 1.5 : 1;
+const isFoe = (G, e, t) => t !== e && t.alive && (t.mob || G.mode === 'pvp' || G.ffa); // may e's powers hurt t?
+const mid = t => t.y + (t.mob ? t.h * 0.5 : 0.9);
+function foesNear(G, e, x, y, z, R, out = []) {
+  for (const t of G.ents.values()) if (isFoe(G, e, t) && Math.hypot(t.x - x, mid(t) - y, t.z - z) < R) out.push(t);
+  for (const t of G.mobs) if (t.alive && Math.hypot(t.x - x, mid(t) - y, t.z - z) < R + (t.r || 0)) out.push(t);
+  return out;
+}
+// damage done by a power. Chilled targets take a quarter more.
+function pdmg(G, api, e, t, amt, now) {
+  if (!t.alive) return;
+  if (now < (t.chillUntil || 0)) amt *= 1.25;
+  if (t.mob) hurtMob(G, t, e.id, amt, POW_W, api); else api.damage(t, e.id, amt, POW_W);
+}
+function blast(G, api, e, x, y, z, R, dmg, now, c) {
+  api.cast({ t: 'pboom', x: r1(x), y: r1(y), z: r1(z), r: r1(R), c });
+  for (const t of foesNear(G, e, x, y, z, R)) {
+    const d = Math.hypot(t.x - x, mid(t) - y, t.z - z);
+    pdmg(G, api, e, t, Math.max(6, dmg * Math.pow(Math.max(0, 1 - d / (R + (t.r || 0))), 0.7)), now);
+  }
+}
+function setBurn(G, api, e, t, dps, now) {
+  const until = now + 3000 * dur(e);
+  if (!(t.burnUntil > now) || dps >= (t.burnDps || 0)) { t.burnDps = dps; t.burnBy = e.id; }
+  if (!(t.burnUntil > now + 2000)) api.cast({ t: 'status', id: t.id, k: 'burn', ms: until - now });
+  t.burnUntil = until; t.burnAcc = t.burnAcc || 0;
+}
+function setChill(G, api, e, t, ms, now) {
+  if (!(t.chillUntil > now + 1000)) api.cast({ t: 'status', id: t.id, k: 'chill', ms });
+  t.chillUntil = now + ms;
+}
+
+// How much harder this Goober's GUNS hit right now (Momentum, Last Laugh, Soul Jar, Dragon Hoard).
+export function gunMul(e) {
+  const b = e.rg; if (!b || (!b.pows.length && !b.cls)) return 1;
+  let m = 1, n;
+  if ((n = lvl(e, 'momentum'))) m *= 1 + Math.min(1, (e.spd || 0) / 22) * (0.5 + 0.25 * (n - 1)) * (b.cls === 'speedster' ? 2 : 1);
+  if ((n = lvl(e, 'berserk'))) m *= 1 + (1 - Math.max(0, Math.min(1, e.hp / bodyStats(b).maxHp))) * (0.6 + 0.3 * (n - 1));
+  if (lvl(e, 'soul')) m *= 1 + 0.05 * (e.souls || 0);
+  if ((n = lvl(e, 'hoard'))) m *= 1 + Math.min(0.6 + 0.3 * (n - 1), b.gold / 25 * 0.01 * n);
+  return m;
+}
+export const soulCap = e => (8 + 4 * Math.max(0, lvl(e, 'soul') - 1)) * (e.rg && e.rg.cls === 'reaper' ? 2 : 1);
+// what everyone else needs to know to draw this Goober's powers
+export const showOf = e => e.rg ? [e.id, lvl(e, 'orbit'), lvl(e, 'static') ? r1(3 + lvl(e, 'static')) : 0, lvl(e, 'soul') ? (e.souls || 0) : 0, e.rg.cls || ''] : [e.id, 0, 0, 0, ''];
+export const showMsg = G => ({ t: 'show', l: [...G.ents.values()].map(showOf) });
+
+// e hit t with a gun for amt. Returns extra damage to add to this hit (Lucky Seven).
+export function onHit(G, api, e, t, amt, now) {
+  const b = e.rg; if (!b || (!b.pows.length && !b.cls)) return 0;
+  let extra = 0, n;
+  if ((n = lvl(e, 'burn'))) { if (powCount(b, 'burn') || Math.random() < 0.35) setBurn(G, api, e, t, (8 + 6 * (n - 1)) * mul(e, 'burn'), now); }
+  if ((n = lvl(e, 'frost'))) setChill(G, api, e, t, (2500 + 1000 * (n - 1)) * dur(e), now);
+  if ((n = lvl(e, 'chain')) && Math.random() < 0.25 && now - (e.chainAt || 0) > 150) {
+    e.chainAt = now;
+    const near = foesNear(G, e, t.x, mid(t), t.z, 9).filter(o => o !== t).sort((p, q) => Math.hypot(p.x - t.x, p.z - t.z) - Math.hypot(q.x - t.x, q.z - t.z)).slice(0, 1 + n);
+    if (near.length) {
+      api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t)), r1(t.z)], ...near.map(o => [r1(o.x), r1(mid(o)), r1(o.z)])] });
+      for (const o of near) pdmg(G, api, e, o, (18 + 6 * (n - 1)) * mul(e, 'chain'), now);
+    }
+  }
+  if ((n = lvl(e, 'seven'))) {
+    e.hitN = (e.hitN || 0) + 1;
+    if (e.hitN >= Math.max(3, 8 - n)) { e.hitN = 0; extra += amt * 2; api.cast({ t: 'pboom', x: r1(t.x), y: r1(mid(t)), z: r1(t.z), r: 2.2, c: 2 }); }
+  }
+  return extra;
+}
+// e bonked t (with anything, a power included)
+export function onBonk(G, api, e, t, now) {
+  const b = e.rg; if (!b) return;
+  let n;
+  if (b.cls === 'reaper') api.heal(e, 15);
+  if (lvl(e, 'soul') && (e.souls || 0) < soulCap(e)) { e.souls = (e.souls || 0) + 1; G.showDirty = true; }
+  if (t.burnUntil > now && t.burnBy === e.id) for (const o of foesNear(G, e, t.x, mid(t), t.z, 5)) if (o !== t) setBurn(G, api, e, o, t.burnDps, now); // fire spreads
+  if ((n = lvl(e, 'fireworks'))) {
+    const x = t.x, y = mid(t), z = t.z, dmg = (45 + 20 * (n - 1)) * mul(e, 'fireworks'), R = 4.5 + 0.7 * (n - 1);
+    (G.later = G.later || []).push({ at: now + 140, run: () => blast(G, api, e, x, y, z, R, dmg, Date.now(), 1) }); // a beat later, so chains ripple outwards
+  }
+}
+export function onAbility(G, api, e, now) {
+  const n = lvl(e, 'showoff');
+  if (n) blast(G, api, e, e.x, e.y + 0.9, e.z, 5, (40 + 25 * (n - 1)) * (powCount(e.rg, 'showoff') ? 1 : 0.6) * mul(e, 'showoff'), now, 3);
+}
+export function onDeath(e) { if (e.souls) e.souls = 0; e.burnUntil = 0; e.chillUntil = 0; }
+
+// Keep track of how fast a Goober is moving and falling (from where it was last time), for Momentum, Comet Trail and Meteor Landing.
+export function track(G, api, e, now) {
+  const t0 = e.trkAt || 0, dt = (now - t0) / 1000;
+  if (dt < 0.03) return;
+  if (dt < 0.5 && e.trkX !== undefined) {
+    const sp = Math.hypot(e.x - e.trkX, e.z - e.trkZ) / dt, vy = (e.y - e.trkY) / dt;
+    e.spd = (e.spd || 0) * 0.6 + Math.min(60, sp) * 0.4;
+    if (vy < -3) e.fall = Math.max(e.fall || 0, -vy);
+    else if (vy > -1.5 && e.fall > 0) { const f = e.fall; e.fall = 0; if (f > 13) onLand(G, api, e, f, now); }
+  } else { e.spd = 0; e.fall = 0; }
+  e.trkAt = now; e.trkX = e.x; e.trkY = e.y; e.trkZ = e.z;
+}
+function onLand(G, api, e, fall, now) {
+  const n = lvl(e, 'meteor');
+  if (!n || !e.alive || now - (e.metAt || 0) < 700) return;
+  e.metAt = now;
+  const k = Math.min(1, (fall - 13) / 22); // 13 m/s is a decent drop, 35 m/s is a huge one
+  blast(G, api, e, e.x, e.y + 0.3, e.z, 4 + 5 * k, (30 + 90 * k) * (1 + 0.4 * (n - 1)) * mul(e, 'meteor'), now, 4);
+}
+
+// Things that happen all the time: fire and frost wearing on their victims, orbs, static fields, fire trails.
+export function tick(G, api, dt, now) {
+  if (G.later && G.later.length) { const due = G.later.filter(l => now >= l.at); if (due.length) { G.later = G.later.filter(l => now < l.at); for (const l of due) l.run(); } }
+  const burnStep = t => {
+    t.slowK = now < (t.chillUntil || 0) ? 0.65 : 1;
+    if (!(t.burnUntil > now) || !t.alive) return;
+    t.burnAcc += t.burnDps * dt;
+    if (t.burnAcc >= 3) { const by = G.ents.get(t.burnBy), a = t.burnAcc; t.burnAcc = 0; if (by) pdmg(G, api, by, t, a, now); }
+  };
+  for (const t of G.ents.values()) burnStep(t);
+  for (const t of G.mobs) burnStep(t);
+  const slow = now - (G.powAt || 0) >= 100; // the area effects are checked ten times a second
+  if (slow) G.powAt = now;
+  for (const e of G.ents.values()) {
+    if (!e.alive || !e.rg || (!e.rg.pows.length && !e.rg.cls)) continue;
+    if (e.bot) track(G, api, e, now);
+    let n;
+    if (slow && (n = lvl(e, 'static'))) {
+      for (const t of foesNear(G, e, e.x, e.y + 0.9, e.z, 3 + n)) pdmg(G, api, e, t, (10 + 5 * (n - 1)) * 0.1 * mul(e, 'static'), now);
+    }
+    if (slow && (n = lvl(e, 'orbit'))) { // same sum as the browser uses to draw them
+      const a0 = now / 1000 * 2.4;
+      for (let i = 0; i < n; i++) {
+        const a = a0 + i * Math.PI * 2 / n, ox = e.x + Math.cos(a) * 2.3, oz = e.z + Math.sin(a) * 2.3;
+        for (const t of foesNear(G, e, ox, e.y + 1, oz, 1.1)) {
+          t.orbHit = t.orbHit || {};
+          if (now - (t.orbHit[e.id] || 0) < 450) continue;
+          t.orbHit[e.id] = now; pdmg(G, api, e, t, 14 * mul(e, 'orbit'), now);
+        }
+      }
+    }
+    if (slow && (n = lvl(e, 'trail')) && (e.spd || 0) > 12 && now - (e.trailAt || 0) > 220) {
+      e.trailAt = now;
+      const life = (2500 + 1200 * (n - 1)) * dur(e), y = Math.min(e.y, G.world.groundH(e.x, e.z) + 40);
+      (G.patches = G.patches || []).push({ x: e.x, y, z: e.z, until: now + life, by: e.id, dps: (10 + 6 * (n - 1)) * mul(e, 'trail') });
+      if (G.patches.length > 120) G.patches.shift();
+      api.cast({ t: 'patch', x: r1(e.x), y: r1(y), z: r1(e.z), ms: Math.round(life) });
+    }
+  }
+  if (slow && G.patches && G.patches.length) {
+    G.patches = G.patches.filter(p => p.until > now);
+    for (const p of G.patches) {
+      const by = G.ents.get(p.by); if (!by) continue;
+      for (const t of foesNear(G, by, p.x, p.y + 0.6, p.z, 1.5)) setBurn(G, api, by, t, p.dps, now);
+    }
+  }
+  if (G.showDirty && now - (G.showAt || 0) > 300) { G.showDirty = false; G.showAt = now; api.cast(showMsg(G)); }
+}
+export function resetRound(G) { G.patches = []; G.later = []; for (const e of G.ents.values()) { e.souls = 0; e.burnUntil = 0; e.chillUntil = 0; e.hitN = 0; e.slowK = 1; } G.showDirty = true; }

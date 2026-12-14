@@ -3,8 +3,9 @@
 import { WEAPONS, MAX_HP } from './constants.js';
 
 export const RG = {
-  rounds: 7, shopMs: 30000, startGold: 200, roundGold: 60,
-  price: { gun: 90, wmod: 110, abil: 140, amod: 90, aug: 160, reroll: 25 },
+  // classRound = the shop before this round is where everyone picks a class
+  rounds: 7, shopMs: 45000, classRound: 3, startGold: 200, roundGold: 60,
+  price: { gun: 90, wmod: 110, abil: 140, amod: 90, aug: 160, pow: 180, reroll: 25 },
   offers: 6, modsPerGun: 3, modsPerAbility: 3, // slots count DIFFERENT modifiers; getting the same one again stacks it
   cap: { rate: 4, crit: 1, leech: 0.6, speed: 2, cdMin: 0.25 }, // stacking stops here: fire speed x4, 100% lucky, 60% healing, run speed x2, cooldowns never below a quarter
   draft: 3, startRerolls: 1, roundRerolls: 1, // free pick: choose 1 of this many before every round; re-roll tokens you start with and get each round
@@ -60,6 +61,43 @@ export const AUGMENTS = {
   ready: { name: 'Fidgety', icon: '🌀', desc: 'All abilities are ready 20% sooner' },
   hunter: { name: 'Gremlin Hunter', icon: '🏹', desc: '+40% damage to gremlins and giants' },
 };
+// ---- powers: "WHEN this happens, DO that" ----
+// Powers are built to feed each other. They share a few ideas:
+//   * triggers: a hit, a bonk, a landing, an ability, moving fast, being close
+//   * statuses: Burning (damage over time, spreads when its victim is bonked) and Chilled (slow, and takes +25% power damage)
+//   * anything a power bonks counts as a bonk, so explosions can set off more explosions
+// Every power stacks: each copy makes it stronger (see `per` text). tag = which class boosts it.
+export const POWERS = {
+  chain: { name: 'Chain Lightning', icon: '🌩️', tag: 'elem', desc: '25% of your hits arc lightning to 2 nearby enemies (18 damage)', per: '+1 arc and +6 damage' },
+  burn: { name: 'Hot Shots', icon: '🔥', tag: 'elem', desc: 'Your hits set enemies on fire: 8 damage a second for 3 seconds. Fire spreads when a burning enemy is bonked', per: '+6 damage a second' },
+  frost: { name: 'Brain Freeze', icon: '❄️', tag: 'elem', desc: 'Your hits chill enemies for 2.5 seconds: 35% slower, and they take +25% damage from powers', per: '+1 second' },
+  trail: { name: 'Comet Trail', icon: '🌠', tag: 'elem', desc: 'Moving faster than 12 m/s leaves a trail of fire that burns enemies who touch it', per: 'trail lasts longer and burns hotter' },
+  fireworks: { name: 'Fireworks', icon: '🎆', tag: 'show', desc: 'Everything you bonk explodes: 45 damage within 4.5 m. Yes, that can chain', per: '+20 damage and a bigger blast' },
+  showoff: { name: 'Show-off', icon: '🎇', tag: 'show', desc: 'Using an ability sets off a nova around you: 40 damage within 5 m', per: '+25 damage' },
+  seven: { name: 'Lucky Seven', icon: '🎰', tag: 'show', desc: 'Every 7th hit does triple damage with a bang', per: 'one hit sooner (6th, 5th…)' },
+  orbit: { name: 'Orbitals', icon: '🪐', tag: 'body', desc: 'A glowing orb circles you and zaps whatever it touches for 14 damage', per: '+1 orb' },
+  meteor: { name: 'Meteor Landing', icon: '☄️', tag: 'body', desc: 'Landing from a big fall makes a shockwave. The harder you land, the bigger it is (up to 120 damage)', per: '+40% damage' },
+  static: { name: 'Static Field', icon: '⚡', tag: 'body', desc: 'Enemies within 4 m of you take 10 damage a second', per: '+1 m and +5 damage a second' },
+  momentum: { name: 'Momentum', icon: '🏎️', tag: 'body', desc: 'Your guns do up to +50% damage the faster you are moving (full bonus at 22 m/s)', per: '+25% more' },
+  berserk: { name: 'Last Laugh', icon: '😡', tag: 'body', desc: 'Your guns do up to +60% damage the lower your health is', per: '+30% more' },
+  soul: { name: 'Soul Jar', icon: '🫙', tag: 'show', desc: 'Each bonk adds a charge (up to 8): +5% gun damage each. You glow more with every charge. Getting bonked empties the jar', per: '+4 charges' },
+  hoard: { name: 'Dragon Hoard', icon: '🐉', tag: 'show', desc: 'Your guns do +1% damage for every 25 gold you are holding (up to +60%)', per: '+1% per 25 gold (and +30% cap)' },
+};
+// ---- classes: picked once, in the shop before round 3 ----
+export const CLASSES = {
+  bruiser: { name: 'Bruiser', icon: '🛡️', desc: '+40 max health and you take 15% less damage. Body powers (Orbitals, Meteor Landing, Static Field) are 50% stronger.' },
+  speedster: { name: 'Speedster', icon: '🏃', desc: 'Run 15% faster with one extra air hop. Momentum counts double and your grapple reloads twice as fast.' },
+  pyro: { name: 'Elementalist', icon: '🧪', desc: 'Fire, frost and lightning powers are 40% stronger and last 50% longer. Your hits can burn even without Hot Shots.' },
+  sharp: { name: 'Sharpshooter', icon: '🎯', desc: '+20% gun damage, +10% lucky hits on every gun, and headshots do double damage instead of 1.5x.' },
+  wizard: { name: 'Wizard', icon: '🧙', desc: 'Abilities are ready 25% sooner and 25% stronger, and every ability use sets off a small nova.' },
+  tycoon: { name: 'Tycoon', icon: '💰', desc: '+50% gold, everything in the shop is 20% cheaper, and one extra re-roll every round.' },
+  reaper: { name: 'Reaper', icon: '💀', desc: 'Every bonk heals 15 health and fills a Soul Jar (which holds twice as much). +10% of gun damage healed.' },
+};
+export const powCount = (b, k) => { let n = 0; if (b && b.pows) for (const a of b.pows) if (a === k) n++; return n; };
+// how strong this Goober's power k is: the class bonus for its kind
+export const powMul = (b, k) => { const c = b && b.cls, t = POWERS[k].tag; return (c === 'bruiser' && t === 'body') || (c === 'pyro' && t === 'elem') ? (c === 'pyro' ? 1.4 : 1.5) : 1; };
+export const priceOf = (o, b) => Math.round(RG.price[o.c] * (b && b.cls === 'tycoon' ? 0.8 : 1));
+
 // ---- small permanent bonuses found lying around the map ----
 export const STATS = [
   { key: 'hp', name: '+6 max health', icon: '❤️', color: 0xff4d6d, label: '+6 HEALTH' },
@@ -70,7 +108,7 @@ export const STATS = [
   { key: 'reroll', name: '+1 re-roll', icon: '🎲', color: 0xc65bff, label: '+1 RE-ROLL' }, // not a stat: a token for new offers in the shop
 ];
 
-export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null });
+export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null, pows: [], cls: null });
 // how many of augment k this Goober has (they stack)
 export const augCount = (b, k) => { let n = 0; if (b) for (const a of b.augs) if (a === k) n++; return n; };
 // a list like ['rapid', 'rapid', 'lucky'] as [['rapid', 2], ['lucky', 1]] (oldest first)
@@ -87,17 +125,20 @@ export function addMod(list, k, limit) {
 
 // The Goober's own numbers after augments and map bonuses.
 export function bodyStats(b) {
-  if (!b) return { maxHp: MAX_HP, speed: 1, jump: 1, dmg: 1, rate: 1, gold: 1, airJumps: 0, abilCd: 1 };
-  const s = b.stats, n = k => augCount(b, k);
+  if (!b) return { maxHp: MAX_HP, speed: 1, jump: 1, dmg: 1, rate: 1, gold: 1, airJumps: 0, abilCd: 1, taken: 1, head: 1.5, grapple: 1 };
+  const s = b.stats, n = k => augCount(b, k), c = b.cls;
   return {
-    maxHp: Math.max(40, MAX_HP + s[0] * 6 + n('tank') * 35 - n('glass') * 25),
-    speed: Math.min(RG.cap.speed, (1 + s[1] * 0.02) * Math.pow(1.12, n('swift'))),
+    maxHp: Math.max(40, MAX_HP + s[0] * 6 + n('tank') * 35 - n('glass') * 25 + (c === 'bruiser' ? 40 : 0)),
+    speed: Math.min(RG.cap.speed, (1 + s[1] * 0.02) * Math.pow(1.12, n('swift')) * (c === 'speedster' ? 1.15 : 1)),
     jump: 1 + s[4] * 0.03,
-    dmg: (1 + s[2] * 0.03) * Math.pow(1.35, n('glass')),
+    dmg: (1 + s[2] * 0.03) * Math.pow(1.35, n('glass')) * (c === 'sharp' ? 1.2 : 1),
     rate: 1 + s[3] * 0.03,
-    gold: 1 + 0.4 * n('greed'),
-    airJumps: n('hops'),
-    abilCd: Math.pow(0.8, n('ready')),
+    gold: 1 + 0.4 * n('greed') + (c === 'tycoon' ? 0.5 : 0),
+    airJumps: n('hops') + (c === 'speedster' ? 1 : 0),
+    abilCd: Math.pow(0.8, n('ready')) * (c === 'wizard' ? 0.75 : 1),
+    taken: c === 'bruiser' ? 0.85 : 1,        // share of damage that gets through
+    head: c === 'sharp' ? 2 : 1.5,            // headshot multiplier
+    grapple: c === 'speedster' ? 0.5 : 1,     // grapple reload time
   };
 }
 
@@ -107,7 +148,7 @@ export function bodyStats(b) {
 export function gunFor(w, b, frenzy) {
   const W = WEAPONS[w];
   if (!b) return W;
-  const m = b.mods[w] || [], st = bodyStats(b), G = { ...W, crit: 0, leech: 0.1 * augCount(b, 'vamp') };
+  const m = b.mods[w] || [], st = bodyStats(b), G = { ...W, crit: b.cls === 'sharp' ? 0.1 : 0, leech: 0.1 * augCount(b, 'vamp') + (b.cls === 'reaper' ? 0.1 : 0) };
   let dmg = st.dmg, rate = st.rate;
   for (const k of m) {
     if (k === 'rapid') rate *= 1.25;
@@ -127,13 +168,13 @@ export function gunFor(w, b, frenzy) {
 // How strong an ability is and how long until it is ready again, in seconds. Modifiers stack: Mighty x1.4 each, Quick -30% each.
 export function abilityFor(k, b) {
   const A = ABILITIES[k], m = (b && b.amods[k]) || [], n = x => m.filter(y => y === x).length;
-  return { ...A, power: Math.pow(1.4, n('mighty')), cd: A.cd * Math.max(RG.cap.cdMin, Math.pow(0.7, n('quick')) * bodyStats(b).abilCd), heal: 15 * n('soothing') };
+  return { ...A, power: Math.pow(1.4, n('mighty')) * (b && b.cls === 'wizard' ? 1.25 : 1), cd: A.cd * Math.max(RG.cap.cdMin, Math.pow(0.7, n('quick')) * bodyStats(b).abilCd), heal: 15 * n('soothing') };
 }
 
-// What a shop offer is: { c: 'gun' | 'wmod' | 'abil' | 'amod' | 'aug', k: key or gun number }
+// What a shop offer is: { c: 'gun' | 'wmod' | 'abil' | 'amod' | 'aug' | 'pow', k: key or gun number }
 export function offerInfo(o) {
   if (o.c === 'gun') { const W = WEAPONS[o.k]; return { name: W.silly, icon: W.icon, desc: W.name, tag: 'Gun' }; }
-  const T = { wmod: [WMODS, 'Gun modifier'], abil: [ABILITIES, 'Ability'], amod: [AMODS, 'Ability modifier'], aug: [AUGMENTS, 'Augment'] }[o.c];
+  const T = { wmod: [WMODS, 'Gun modifier'], abil: [ABILITIES, 'Ability'], amod: [AMODS, 'Ability modifier'], aug: [AUGMENTS, 'Augment'], pow: [POWERS, 'Power'] }[o.c];
   const I = T[0][o.k];
   return { name: I.name, icon: I.icon, desc: I.desc, tag: T[1] };
 }

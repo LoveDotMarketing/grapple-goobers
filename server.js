@@ -12,7 +12,8 @@ import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from 
 import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
-import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
+import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, priceOf, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
+import * as Powers from './server/powers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -24,7 +25,8 @@ const MAX_SAVED = 200;  // saved maps kept on disk
 const MAX_SOCKETS = 400;
 const BOSS_EVERY = Number(process.env.BOSS_EVERY) || 3; // a monster round every this many rounds
 const TEST_FX = process.env.TEST_FX || null;
-const TEST_RG_ROUND = Number(process.env.TEST_RG_ROUND) || 1; // for testing: start a rogue-like match at this round           // for testing: give round 1 a twist ('bonus' or 'minis')
+const TEST_RG_ROUND = Number(process.env.TEST_RG_ROUND) || 1; // for testing: start a rogue-like match at this round
+const TEST_RG_POWS = (process.env.TEST_RG_POWS || '').split(',').filter(Boolean); // for testing: human players start with these powers           // for testing: give round 1 a twist ('bonus' or 'minis')
 const BREAK_REACH = 2.3;                               // an explosion breaks things this close to it (metres)
 fs.mkdirSync(MAPS, { recursive: true });
 
@@ -208,7 +210,7 @@ function startMatch() {
   syncBots();
   G.round = 0; G.roundGun = -1; G.pendingFx = null;
   if (G.rogue) { // everyone starts with just the Pew Pew and some pocket money, then goes shopping
-    for (const e of G.ents.values()) { e.rg = newBuild(); e.inv = 1; e.cur = 0; }
+    for (const e of G.ents.values()) { e.rg = newBuild(); e.inv = 1; e.cur = 0; if (!e.bot) e.rg.pows.push(...TEST_RG_POWS.filter(k => POWERS[k])); }
     G.round = TEST_RG_ROUND - 1;
     cast(roster());
     toShop();
@@ -264,7 +266,13 @@ function nextRound() {
   else if (G.mode === 'horde') { startHorde(G, now); if (G.rogue) G.horde.wave = Math.max(0, G.round / 2 - 1); } // later horde rounds start on a later wave
   else if (G.fx === 'minis') spawnMinis(G);
   cast(roster());
+  if (G.rogue) { // anyone who did not choose a class in time gets a random one
+    const keys = Object.keys(CLASSES);
+    for (const e of G.ents.values()) if (e.rg && !e.rg.cls && G.round >= RG.classRound) { e.rg.cls = keys[rand(keys.length)]; e.hp = bodyStats(e.rg).maxHp; }
+    Powers.resetRound(G);
+  }
   for (const e of G.ents.values()) if (e.ws) { send(e.ws, roundMsg(e)); if (e.rg) sendRg(e); }
+  if (G.rogue) cast(Powers.showMsg(G));
   console.log(`Round ${G.round}/${G.rounds}: "${map.name}" (${map.size}, ${map.boxes.length} boxes)${G.mode === 'boss' ? ' MONSTER ROUND: ' + G.bossName : G.mode === 'horde' ? ' HORDE ROUND' : G.fx ? ' twist: ' + G.fx : ''}`);
 }
 
@@ -345,10 +353,12 @@ function damage(e, byId, amt, w) {
   if (G.mode !== 'pvp' && !G.ffa && byId !== e.id && G.ents.has(byId)) return; // in monster and horde rounds everyone is on the same team
   const now = Date.now();
   if (now < e.safeUntil) return;
-  amt = Math.round(amt);
-  if (!(amt > 0)) return;
-  e.hp -= amt; e.hurtAt = now;
   const k0 = G.ents.get(byId);
+  if (e.rg) amt *= bodyStats(e.rg).taken; // Bruisers shrug some of it off
+  if (k0 && k0 !== e && k0.rg && w >= 0) { amt *= Powers.gunMul(k0); amt += Powers.onHit(G, mobApi, k0, e, amt, now); } // rogue-like powers that ride on gun hits
+  amt = Math.round(amt);
+  if (!(amt > 0) || !e.alive) return;
+  e.hp -= amt; e.hurtAt = now;
   if (e.rg) {
     if (w === -2 && augCount(e.rg, 'thorns')) { const mob = G.mobs.find(o => o.id === byId); if (mob) hurtMob(G, mob, e.id, 20 * augCount(e.rg, 'thorns'), -5, mobApi); } // Spiky
     if (e.hp <= 0 && e.usedSecond < augCount(e.rg, 'second')) { e.usedSecond++; e.hp = 1; e.safeUntil = now + 2000; cast({ t: 'abil', id: e.id, k: 'second' }); } // Second Wind
@@ -359,6 +369,8 @@ function damage(e, byId, amt, w) {
     e.hp = 0; e.alive = false; e.grapple = null; e.deaths++; e.respawnAt = now + 3000;
     const k = G.ents.get(byId);
     if (k && k !== e) { k.kills++; k.total++; award(k, RG.player.score, RG.player.gold); }
+    Powers.onDeath(e);
+    if (k && k !== e && k.rg) Powers.onBonk(G, mobApi, k, e, now);
     cast({ t: 'kill', k: byId, v: e.id, w });
     cast(scores());
     const gifts = augCount(e.rg, 'gift');
@@ -473,6 +485,10 @@ const botApi = { botFire };
 // what the monster code may call back into
 const mobApi = {
   cast, damage, scores,
+  heal: (e, amt) => heal(e, amt),
+  // rogue-like: a gun hit on a monster goes through the attacker's powers first (returns the damage to do)
+  preHit(by, m, amt) { return by.rg ? amt * Powers.gunMul(by) + Powers.onHit(G, mobApi, by, m, amt, Date.now()) : amt; },
+  onMobBonk(by, m) { if (by.rg) Powers.onBonk(G, mobApi, by, m, Date.now()); },
   onBossDead(m, by) { // a moment to celebrate, then the round ends (in the rogue-like final the fight goes on)
     G.bossRes = 'won';
     if (G.ffa) { if (by) award(by, RG.bossKill.score, RG.bossKill.gold); } else G.endsAt = Math.min(G.endsAt, Date.now() + 3500);
@@ -501,7 +517,7 @@ function onDealt(e, amt, w) {
   const L = gunFor(w, e.rg, false).leech;
   if (L) { e.leechAcc = (e.leechAcc || 0) + amt * L; if (e.leechAcc >= 1) { const n = Math.floor(e.leechAcc); e.leechAcc -= n; heal(e, n); } }
 }
-const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls }, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
+const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, pows: e.rg.pows, cls: e.rg.cls }, need: !!e.rg.need, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
 const sendRg = e => { e.rgDirty = false; if (e.ws) send(e.ws, rgMsg(e)); };
 
 // Everything this Goober could be offered right now: guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
@@ -512,6 +528,7 @@ function offerPool(e) {
   for (const k in ABILITIES) if (!b.abil.includes(k)) pool.push({ c: 'abil', k, wt: b.abil.includes(null) ? 1.3 : 0.6 });
   if (b.abil.some(a => a)) for (const k in AMODS) pool.push({ c: 'amod', k, wt: 1.2 });
   for (const k in AUGMENTS) pool.push({ c: 'aug', k, wt: b.augs.includes(k) ? 0.6 : 0.9 }); // one you already have can turn up again: it stacks
+  for (const k in POWERS) pool.push({ c: 'pow', k, wt: b.pows.includes(k) ? 1 : 0.8 });
   return pool;
 }
 // n different things from the pool, skipping anything in `not`
@@ -542,14 +559,17 @@ function grant(e, o, to) {
     if (typeof to !== 'string' || !b.abil.includes(to)) return false;
     addMod(b.amods[to] || (b.amods[to] = []), o.k, RG.modsPerAbility);
   } else if (o.c === 'aug') b.augs.push(o.k); // augments stack
+  else if (o.c === 'pow') b.pows.push(o.k);    // so do powers
   else return false;
   return true;
 }
 // Buy shop offer i.
 function buy(e, i, to) {
   const b = e.rg, o = b.offers && b.offers[i];
-  if (!o || o.sold || b.gold < RG.price[o.c] || !grant(e, o, to)) return false;
-  b.gold -= RG.price[o.c]; o.sold = true;
+  if (!o) return false;
+  const cost = priceOf(o, b);
+  if ( o.sold || b.gold < cost || !grant(e, o, to)) return false;
+  b.gold -= cost; o.sold = true;
   return true;
 }
 // Take free pick i (one per shop visit).
@@ -562,7 +582,7 @@ function takeDraft(e, i, to) {
 // bots go shopping too: guns, gun modifiers and augments (they do not use abilities)
 function botShop(e) {
   for (let n = 0; n < 3; n++) {
-    const picks = e.rg.offers.map((o, i) => [o, i]).filter(([o]) => !o.sold && ['gun', 'wmod', 'aug'].includes(o.c) && RG.price[o.c] <= e.rg.gold);
+    const picks = e.rg.offers.map((o, i) => [o, i]).filter(([o]) => !o.sold && ['gun', 'wmod', 'aug', 'pow'].includes(o.c) && priceOf(o, e.rg) <= e.rg.gold);
     if (!picks.length) return;
     const [o, i] = picks[rand(picks.length)], guns = [];
     for (let w = 0; w < GUN_COUNT; w++) if (e.inv & (1 << w)) guns.push(w);
@@ -572,15 +592,16 @@ function botShop(e) {
 function botDraft(e) { // bots take a free pick they can use (they have no abilities)
   const guns = [];
   for (let w = 0; w < GUN_COUNT; w++) if (e.inv & (1 << w)) guns.push(w);
-  for (let i = 0; i < e.rg.draft.length; i++) { const o = e.rg.draft[i]; if (['gun', 'wmod', 'aug'].includes(o.c) && takeDraft(e, i, o.c === 'wmod' ? guns[rand(guns.length)] : undefined)) return; }
+  for (let i = 0; i < e.rg.draft.length; i++) { const o = e.rg.draft[i]; if (['gun', 'wmod', 'aug', 'pow'].includes(o.c) && takeDraft(e, i, o.c === 'wmod' ? guns[rand(guns.length)] : undefined)) return; }
 }
 function toShop() {
   G.phase = 'shop'; G.phaseUntil = Date.now() + RG.shopMs;
   for (const e of G.ents.values()) {
     if (!e.rg) e.rg = newBuild();
     e.alive = false; e.ready = false; e.rg.draft = null; rollOffers(e); rollDraft(e);
-    if (G.round > 0) e.rg.rerolls += RG.roundRerolls;
-    if (e.bot) { botDraft(e); botShop(e); }
+    if (G.round > 0) e.rg.rerolls += RG.roundRerolls + (e.rg.cls === 'tycoon' ? 1 : 0);
+    e.rg.need = !e.rg.cls && G.round + 1 >= RG.classRound; // time to choose a class
+    if (e.bot) { if (e.rg.need) { const keys = Object.keys(CLASSES); e.rg.cls = keys[rand(keys.length)]; e.rg.need = false; } botDraft(e); botShop(e); }
   }
   cast(scores());
   const next = G.round + 1;
@@ -599,6 +620,7 @@ function useAbility(e, s, d, now) {
   else if (k === 'wave') explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 70 * P, radius: 6, noSelf: true });
   else if (k === 'bomb') spawnProj(e, 3, [e.x + d[0] * 0.6, e.y + EYE + d[1] * 0.6 - 0.1, e.z + d[2] * 0.6], d, { ...WEAPONS[3], dmg: 150 * P, radius: 8, speed: 28, fuse: 1.6, crit: 0, leech: 0 });
   cast({ t: 'abil', id: e.id, k, ms: k === 'frenzy' ? 5000 * P : k === 'bubble' ? 2000 * P : 0 });
+  Powers.onAbility(G, mobApi, e, now);
 }
 
 function doPickups(now) {
@@ -666,6 +688,7 @@ function tickRoom(now, dt) {
       }
     }
     if (G.navDirty && now - G.navDirty > 1200) { G.nav = new NavGrid(G.world); G.navDirty = 0; } // bots learn about new holes in walls
+    if (G.rogue) Powers.tick(G, mobApi, dt, now);
     if (G.rogue && G.scoreDirty && now - (G.scoreAt || 0) > 1000) { G.scoreDirty = false; G.scoreAt = now; cast(scores()); }
     if (G.mode === 'horde') updateHorde(G, dt, now, live, mobApi);
     else if (G.mobs.length) updateMobs(G, dt, now, live, mobApi);
@@ -734,7 +757,7 @@ function joinRoom(ws, room) {
   if (!G.hostId) G.hostId = ent.id;
   send(ws, { t: 'welcome', id: ent.id, code: G.code, phase: G.phase, settings: G.settings, saved: SAVED, urls: lanUrls(), host: G.hostId });
   cast(roster());
-  if (G.phase === 'shop') { rollOffers(ent); rollDraft(ent); send(ws, { t: 'shop', ms: Math.max(0, G.phaseUntil - Date.now()), next: G.round + 1, of: G.rounds, kind: roundKind(G.round + 1) }); sendRg(ent); }
+  if (G.phase === 'shop') { ent.rg.need = G.round + 1 >= RG.classRound; rollOffers(ent); rollDraft(ent); send(ws, { t: 'shop', ms: Math.max(0, G.phaseUntil - Date.now()), next: G.round + 1, of: G.rounds, kind: roundKind(G.round + 1) }); sendRg(ent); }
   if (G.phase === 'playing') {
     resetForSpawn(ent); placeAtSpawn(ent);
     send(ws, roundMsg(ent));
@@ -797,6 +820,7 @@ function onMessage(ws, m) {
       if (d[5] >= 0 && d[5] < GUN_COUNT && (e.inv & (1 << d[5]))) e.cur = d[5];
       e.grapple = d[6] & 1 ? { x: d[7], y: d[8], z: d[9] } : null;
       e.duck = d[6] & 6; // 2 = crouching, 4 = sliding
+      if (e.rg) Powers.track(G, mobApi, e, now);
       break;
     }
     case 'shot': {
@@ -810,7 +834,7 @@ function onMessage(ws, m) {
       if (vec3(m.o) && Array.isArray(m.e)) cast({ t: 'shot', id: e.id, w: m.w, o: m.o.slice(0, 3), e: m.e.slice(0, 12).filter(vec3) }, e.id);
       if (Array.isArray(m.h)) for (const h of m.h.slice(0, 8)) {
         if (!Array.isArray(h) || !num(h[1])) continue;
-        const target = G.ents.get(h[0]), dm = Math.min(h[1], W.dmg * W.pellets * 1.6 * (W.crit ? 2 : 1) * (target ? 1 : hunter)); // the most this gun could honestly do
+        const target = G.ents.get(h[0]), dm = Math.min(h[1], W.dmg * W.pellets * (bodyStats(e.rg).head + 0.1) * (W.crit ? 2 : 1) * (target ? 1 : hunter)); // the most this gun could honestly do
         if (target) { if (target !== e) damage(target, e.id, dm, m.w); continue; }
         const mob = G.mobs.find(o => o.id === h[0]);
         if (mob) hurtMob(G, mob, e.id, dm, m.w, mobApi);
@@ -850,10 +874,11 @@ function onMessage(ws, m) {
       useAbility(e, m.s, d, now);
       break;
     }
-    case 'buy': case 'draft': case 'reroll': case 'ready': { // rogue-like shop
+    case 'buy': case 'draft': case 'reroll': case 'ready': case 'cls': { // rogue-like shop
       if (!e.rg || G.phase !== 'shop') return;
       if (m.t === 'buy') { if (buy(e, m.i, m.to)) cast(scores()); }
       else if (m.t === 'draft') takeDraft(e, m.i, m.to);
+      else if (m.t === 'cls') { if (e.rg.need && !e.rg.cls && Object.hasOwn(CLASSES, m.k)) { e.rg.cls = m.k; e.rg.need = false; } } // choose a class (once)
       else if (m.t === 'reroll') { // new offers: a re-roll token if you have one, gold if not. The free pick only takes tokens.
         const draft = m.what === 'draft';
         if (draft && (!e.rg.draft || e.rg.draft.some(d => d.sold))) return;

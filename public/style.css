@@ -182,3 +182,9 @@ table.sc tr.win td:first-child::after { content: " 👑"; }
 #shopDraft { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; padding: 8px; border: 3px dashed var(--pink); border-radius: 16px; background: rgba(255, 95, 162, .08); }
 #shopDraft .offer { min-height: 120px; } #shopOffers .offer { min-height: 126px; } .offer.got { outline: 4px solid #37b24d; }
 .panel.shop { max-height: 96vh; overflow: auto; }
+
+.offer.pow { background: #fff9db; border-color: #e67700; box-shadow: 0 0 0 3px #ffd43b inset; }
+#shopClassBox { margin-bottom: 10px; padding: 8px; border: 3px solid var(--ink); border-radius: 16px; background: #e5dbff; }
+#shopClass { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; } #shopClass .offer { min-height: 0; padding: 6px; background: #fff; } #shopClass .offer small { font-size: 11px; }
+#rgPows { display: flex; gap: 3px; flex-wrap: wrap; max-width: 260px; justify-content: flex-end; font-size: 20px; } #rgPows span { position: relative; } #rgPows b { font-size: 11px; position: absolute; right: -3px; bottom: -4px; }
+#rgSoul { color: #e5b3ff; }
