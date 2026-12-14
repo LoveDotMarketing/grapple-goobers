@@ -107,6 +107,7 @@ export function initLobby(h) {
   $('sOpen').onchange = e => h.onSet({ open: e.target.value === '1' });
   $('sMon').onchange = e => h.onSet({ monsters: e.target.value === '1' });
   $('sHorde').onchange = e => h.onSet({ horde: e.target.value });
+  $('sMode').onchange = e => h.onSet({ mode: e.target.value });
   $('leaveBtn').onclick = () => h.onLeave();
   $('leaveBtn2').onclick = () => h.onLeave();
   const fill = (id, a, b) => { const s = $(id); for (let i = a; i <= b; i++) { const o = document.createElement('option'); o.value = i; o.textContent = i; s.appendChild(o); } };
@@ -133,6 +134,7 @@ export function renderLobby(S) {
   $('sOpen').value = st.open ? '1' : '0'; $('sOpen').disabled = !isHost;
   $('sMon').value = st.monsters ? '1' : '0'; $('sMon').disabled = !isHost;
   $('sHorde').value = st.horde || 'off'; $('sHorde').disabled = !isHost;
+  $('sMode').value = st.mode || 'classic'; $('sMode').disabled = !isHost;
   const sm = $('sMap');
   sm.innerHTML = `<option value="random">🎲 Brand-new random map every round</option>` +
     (S.saved.length ? `<option value="shuffle">🔀 Shuffle our saved maps</option>` : '') +
@@ -140,6 +142,7 @@ export function renderLobby(S) {
   sm.value = st.map; if (sm.value !== st.map) sm.value = 'random';
   $('sSize').value = st.size; $('sGuns').value = st.guns; $('sBots').value = st.bots; $('sSkill').value = st.skill; $('sRounds').value = st.rounds; $('sMin').value = st.minutes;
   for (const id of ['sMap', 'sSize', 'sGuns', 'sBots', 'sSkill', 'sRounds', 'sMin']) $(id).disabled = !isHost;
+  if (st.mode === 'rogue') for (const id of ['sRounds', 'sMon', 'sHorde']) $(id).disabled = true; // rogue-like has its own round plan
   $('sSize').disabled = !isHost || st.map !== 'random';
   show('delMap', isHost && st.map !== 'random' && st.map !== 'shuffle');
   const hostName = S.roster.get(S.host) ? S.roster.get(S.host).name : 'the host';
@@ -151,19 +154,27 @@ export function renderLobby(S) {
 
 // ---------------- scoreboards + HUD ----------------
 export function scoreTable(S, winners = [], final = false) {
+  const row = (p, cells) => `<tr class="${p.id === S.id ? 'me' : ''} ${winners.includes(p.id) ? 'win' : ''}"><td>${p.bot ? '🤖 ' : ''}${esc(p.name)}</td>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
+  if (S.rogue) { // rogue-like: score decides everything
+    const list = [...S.roster.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
+    return `<table class="sc"><tr><th>Goober</th><th>⭐ Score</th><th>Bonks this round</th><th>Oopsies</th><th>🪙 Gold</th></tr>` +
+      list.map(p => row(p, [p.score || 0, p.kills, p.deaths, p.gold || 0])).join('') + `</table>`;
+  }
   const boss = S.mode === 'boss' && !final; // a monster round ranks everyone by damage done to the giant
   const list = [...S.roster.values()].sort((a, b) => final ? (b.wins - a.wins || b.total - a.total) : boss ? ((b.dmg || 0) - (a.dmg || 0)) : (b.kills - a.kills || a.deaths - b.deaths));
   return `<table class="sc"><tr><th>Goober</th><th>${boss ? 'Monster damage' : 'Bonks'}</th><th>Oopsies</th><th>Rounds won</th><th>All bonks</th></tr>` +
-    list.map(p => `<tr class="${p.id === S.id ? 'me' : ''} ${winners.includes(p.id) ? 'win' : ''}"><td>${p.bot ? '🤖 ' : ''}${esc(p.name)}</td><td>${boss ? (p.dmg || 0) : p.kills}</td><td>${p.deaths}</td><td>${p.wins}</td><td>${p.total}</td></tr>`).join('') + `</table>`;
+    list.map(p => row(p, [boss ? (p.dmg || 0) : p.kills, p.deaths, p.wins, p.total])).join('') + `</table>`;
 }
 
 export function hudWeapons(inv, cur) {
   $('weapons').innerHTML = WEAPONS.map((w, i) =>
     `<div class="wslot ${inv & (1 << i) ? 'own' : ''} ${i === cur ? 'cur' : ''}"><span>${w.icon}</span>${i + 1} ${esc(w.silly)}</div>`).join('');
 }
+let hpMax = 100;
+export function setMaxHp(v) { hpMax = v || 100; }
 export function hudHealth(hp) {
   hp = Math.max(0, Math.round(hp));
-  $('hpFill').style.width = hp + '%'; $('hpFill').classList.toggle('low', hp <= 35); $('hpNum').textContent = hp;
+  $('hpFill').style.width = Math.min(100, hp / hpMax * 100) + '%'; $('hpFill').classList.toggle('low', hp <= hpMax * 0.35); $('hpNum').textContent = hp;
 }
 export function hudBoosts(now, ends) {
   let html = '';

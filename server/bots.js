@@ -162,7 +162,7 @@ function think(b, G, now, live) {
   // In a monster round everyone is on one team, so only monsters are enemies.
   // In a normal round with mini monsters about, they are fair game too.
   let best = null, bd = 85;
-  const mobs = G.mobs || [], boss = G.mode === 'boss' || G.mode === 'horde'; // team rounds: only monsters are enemies
+  const mobs = G.mobs || [], boss = (G.mode === 'boss' || G.mode === 'horde') && !G.ffa; // team rounds: only monsters are enemies
   const foes = boss ? mobs : mobs.length ? [...G.ents.values(), ...mobs] : G.ents.values();
   for (const e of foes) {
     if (e === b || !e.alive) continue;

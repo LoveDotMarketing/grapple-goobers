@@ -4,6 +4,8 @@ import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE, DUCK_H, 
 import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE, HORDE, SPIT } from '/shared/constants.js';
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { HordeView } from './horde.js';
+import * as RUI from './rogue.js';
+import { RG, ABILITIES, STATS, KIND_NAME, bodyStats, gunFor, abilityFor } from '/shared/rogue.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE, setDetail } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
 import { FX, CONFETTI } from './fx.js';
@@ -75,11 +77,13 @@ const S = {
   stepOff: 0, kick: 0, shake: 0, fov: 80, deathAt: null, respawnAt: 0, lastCount: -1, lastSec: -1,
   canVote: false, voted: false, scoresShown: false, lastSend: 0, frameNo: 0, last: false,
   // monster rounds: mode is 'pvp' or 'boss', fx is this round's twist ('bonus' or 'minis')
-  dip: 0, mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), spits: new Map(), skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
+  dip: 0, mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), spits: new Map(),
+  // rogue-like: rg = my build as the server sent it, st = my numbers worked out from it
+  rogue: false, ffa: false, kind: '', rg: null, st: bodyStats(null), shopEnd: 0, shopNext: null, wishX: 0, wishZ: 0, skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
 };
 const me = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false, grapple: null, grappleT: 0, yaw: 0, pitch: 0,
-  hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0], nextFire: 0, burstLeft: 0, burstAt: 0, grappleReady: 0, gHeld: false, jumpHeld: false, safe: false, duck: false, sliding: false, wallT: 0, duckK: 0,
+  hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0], nextFire: 0, burstLeft: 0, burstAt: 0, grappleReady: 0, gHeld: false, jumpHeld: false, safe: false, abilAt: [0, 0], abilCd: [0, 0], frenzyUntil: 0, duck: false, sliding: false, wallT: 0, duckK: 0,
 };
 const K = {}, mouse = { l: false, r: false };
 window.__gg = { S, me, K, mouse, hordeView }; // handy for debugging in the browser console
@@ -106,6 +110,19 @@ UI.initLobby({
   onDel: id => send({ t: 'del', id }),
   onLeave: () => send({ t: 'leave' }),
 });
+RUI.initShop({
+  rg: () => S.rg,
+  buy: (i, to) => send({ t: 'buy', i, to }),
+  reroll: () => send({ t: 'reroll' }),
+  ready: () => send({ t: 'ready' }),
+  redraw: () => RUI.renderShop(S),
+});
+// the shop countdown ticks even though nothing is being drawn behind it
+setInterval(() => {
+  if (S.phase !== 'shop') return;
+  const left = Math.max(0, Math.ceil((S.shopEnd - performance.now()) / 1000));
+  $('shopTimer').textContent = left > 0 ? `⏳ ${left}` : 'Here we go…';
+}, 250);
 // While the room picker is showing, keep its list of open rooms fresh.
 setInterval(() => { if (S.phase === 'rooms') send({ t: 'list' }); }, 3000);
 
@@ -135,7 +152,7 @@ function leaveCleanup() {
   clearMobs();
   if (myBody.rag) endRag(myBody);
   exitLock();
-  for (const id of ['hud', 'lobby', 'roundEnd', 'final', 'pause', 'dead', 'scores']) UI.show(id, false);
+  for (const id of ['hud', 'lobby', 'roundEnd', 'final', 'pause', 'dead', 'scores', 'shop']) UI.show(id, false);
 }
 
 // ---------------- world + players ----------------
@@ -343,7 +360,7 @@ function updateMobs(dt, t) {
 
 function placeMe(y) {
   me.x = y.x; me.y = y.y; me.z = y.z; me.vx = me.vy = me.vz = 0; me.yaw = y.yaw; me.pitch = 0;
-  me.alive = true; me.hp = MAX_HP; me.inv = y.inv; me.cur = y.cur; me.boosts = [0, 0, 0]; me.grapple = null; me.onGround = false;
+  me.alive = true; me.hp = S.rogue ? S.st.maxHp : MAX_HP; me.inv = y.inv; me.cur = y.cur; me.boosts = [0, 0, 0]; me.grapple = null; me.onGround = false;
   S.deathAt = null; S.stepOff = 0;
   myRope.visible = false;
   me.burstLeft = 0; me.duck = me.sliding = false; me.wallT = 0; me.wallK = 0; me.duckK = 0; me.h = undefined;
@@ -363,8 +380,12 @@ function cycleGun(dir) {
 
 function startRound(m) {
   S.phase = 'playing'; S.inRound = true;
-  for (const id of ['lobby', 'roundEnd', 'final', 'dead']) UI.show(id, false);
+  for (const id of ['lobby', 'roundEnd', 'final', 'dead', 'shop']) UI.show(id, false);
   UI.show('hud');
+  S.rogue = !!m.rg; S.ffa = !!m.ffa; S.kind = m.kind || '';
+  if (!S.rogue) { S.rg = null; S.st = bodyStats(null); }
+  UI.setMaxHp(S.st.maxHp); UI.show('rgHud', S.rogue); if (S.rogue) RUI.hudBuild(S);
+  me.abilAt = [0, 0]; me.frenzyUntil = 0;
   loadMap(m.map);
   for (const p of S.pickups) { scene.remove(p.g); p.dispose(); }
   S.pickups = m.pickups.map(a => { const p = makePickup({ k: a[0], t: a[1], x: a[2], y: a[3], z: a[4], on: !!a[5] }); scene.add(p.g); return p; });
@@ -376,7 +397,7 @@ function startRound(m) {
   const now = performance.now();
   S.roundEnd = now + m.ms; S.warmEnd = now + m.warm; S.guns = m.guns; S.roundGun = m.gun; S.lastCount = -1; S.lastSec = -1;
   placeMe(m.you);
-  $('roundInfo').textContent = `Round ${m.n} of ${m.of}`;
+  $('roundInfo').textContent = `Round ${m.n} of ${m.of}` + (S.rogue ? ` · ${KIND_NAME[S.kind] || ''}` : '');
   $('mapName').textContent = `${m.map.name}${m.saved ? ' 💾' : ''} · ${m.map.theme.name}`;
   S.mode = m.mode || 'pvp'; S.fx = m.fx || null; S.skipN = 0; S.skipNeed = 0; S.skipped = false; S.bossHud = '';
   clearMobs(); clearSpits(); S.mobNames.clear();
@@ -385,11 +406,12 @@ function startRound(m) {
   UI.show('boss', boss || horde); $('hud').classList.toggle('bossOn', boss || horde);
   if (horde) {
     $('bossName').textContent = '👹 Gremlin horde'; $('bossFill').style.width = '100%'; $('bossSkip').textContent = 'Get ready…';
-    UI.announce('HORDE ROUND!', 'Team up! Waves of gremlins are coming. Most bonks wins the round.', 5000);
+    UI.announce('HORDE ROUND!', S.rogue ? 'Team up! Every gremlin you bonk is score and gold.' : 'Team up! Waves of gremlins are coming. Most bonks wins the round.', 5000);
     sfx.roar();
   } else if (boss) {
     $('bossName').textContent = `${B.icon} ${B.name}`; $('bossFill').style.width = '100%';
-    UI.announce('MONSTER ROUND!', `Team up and bonk ${B.name} before time runs out!`, 5000);
+    if (S.ffa) UI.announce('FINAL ROUND!', `Free-for-all! Bonk Goobers AND ${B.name} for score. Most score wins it all.`, 6000);
+    else UI.announce('MONSTER ROUND!', `Team up and bonk ${B.name} before time runs out!`, 5000);
     sfx.roar();
   } else {
     const sub = S.fx === 'bonus' ? '🎁 Bonus round: guns and boosts everywhere!'
@@ -446,7 +468,7 @@ const H = {
   settings(m) { S.settings = m.settings; refresh(); },
   saved(m) { S.saved = m.saved; refresh(); },
   score(m) {
-    for (const a of m.s) { const p = S.roster.get(a[0]); if (p) { p.kills = a[1]; p.deaths = a[2]; p.wins = a[3]; p.total = a[4]; p.dmg = a[5] || 0; } }
+    for (const a of m.s) { const p = S.roster.get(a[0]); if (p) { p.kills = a[1]; p.deaths = a[2]; p.wins = a[3]; p.total = a[4]; p.dmg = a[5] || 0; p.score = a[6] || 0; p.gold = a[7] || 0; } }
     refresh();
   },
   round(m) { startRound(m); },
@@ -499,6 +521,31 @@ const H = {
       UI.announce('MONSTER BONKED!', `${nameOf(m.by)} landed the final hit on ${name}!`, 3300);
     }
     removeMob(o);
+  },
+  // ---- rogue-like ----
+  rg(m) { // my build changed (bought something, found a bonus, earned gold)
+    S.rogue = true; S.rg = m; S.st = bodyStats(m.b); UI.setMaxHp(S.st.maxHp);
+    if (me.inv !== m.inv) { me.inv = m.inv; UI.hudWeapons(me.inv, me.cur); }
+    UI.hudHealth(me.hp); RUI.hudBuild(S);
+    if (S.phase === 'shop') RUI.renderShop(S);
+  },
+  shop(m) { // 30 seconds of shopping before the next round
+    S.phase = 'shop'; S.inRound = false; S.rogue = true; S.shopEnd = performance.now() + m.ms; S.shopNext = m;
+    me.alive = false; me.grapple = null; myRope.visible = false; mouse.l = mouse.r = false;
+    exitLock(); clearMobs(); RUI.resetShop();
+    for (const id of ['lobby', 'roundEnd', 'final', 'pause', 'dead', 'scores']) UI.show(id, false);
+    S.scoresShown = false;
+    UI.show('shop'); if (S.rg) RUI.renderShop(S);
+    sfx.saved();
+  },
+  abil(m) { // somebody used an ability
+    const o = m.id === S.id ? me : S.players.get(m.id);
+    if (!o) return;
+    const A = ABILITIES[m.k], v = m.id === S.id ? 1 : volAt(o.x, o.y, o.z);
+    sfx.abil(v);
+    fx.burst(o.x, o.y + 1, o.z, m.k === 'wave' ? 40 : 18, m.k === 'snack' ? [0xff8fab, 0xffffff] : m.k === 'bubble' || m.k === 'second' ? [0x9bf6ff, 0xffffff] : m.k === 'frenzy' ? [0xff5a3c, 0xffd23f] : CONFETTI, 7, 0.8, 0.14);
+    if (m.id === S.id && m.k === 'second') UI.announce('', '🪽 Second Wind! Run!', 1800);
+    else if (m.id !== S.id && A && volAt(o.x, o.y, o.z) > 0.25) UI.addFeed(`${esc(nameOf(m.id))} used ${A.icon} ${esc(A.name)}`);
   },
   hboom(m) { // a boomer gremlin went off
     fx.boom(m.x, m.y, m.z, m.r * 0.85, 0xff5a3c);
@@ -574,10 +621,11 @@ const H = {
     const p = S.projs.get(m.id);
     if (p) { scene.remove(p.mesh); S.projs.delete(m.id); }
     const W = WEAPONS[m.w];
-    fx.boom(m.x, m.y, m.z, W.radius * 0.85, W.color);
+    const blastR = m.r || W.radius; // rogue-like guns and abilities can have bigger blasts
+    fx.boom(m.x, m.y, m.z, blastR * 0.85, W.color);
     sfx.boom(Math.max(0.08, volAt(m.x, m.y, m.z)));
     if (me.alive && S.phase === 'playing') {
-      const dx = me.x - m.x, dy = me.y + 0.9 - m.y, dz = me.z - m.z, d = Math.hypot(dx, dy, dz), R = W.radius * 1.2;
+      const dx = me.x - m.x, dy = me.y + 0.9 - m.y, dz = me.z - m.z, d = Math.hypot(dx, dy, dz), R = blastR * 1.2;
       if (d < R) {
         const k = 1 - d / R, inv = 1 / (d || 1);
         me.vx += dx * inv * k * 16; me.vy += dy * inv * k * 16 + k * 5; me.vz += dz * inv * k * 16; me.onGround = false;
@@ -598,6 +646,8 @@ const H = {
     if (m.k === 'g') {
       me.inv = m.inv; switchGun(m.w); UI.hudWeapons(me.inv, me.cur);
       sfx.pickup(); UI.announce('', `${WEAPONS[m.w].icon} ${WEAPONS[m.w].silly}! (${WEAPONS[m.w].name})`, 1700);
+    } else if (m.k === 's') { // a permanent little bonus
+      sfx.boost(); UI.announce('', `${STATS[m.s].icon} ${STATS[m.s].name}, for keeps!`, 1700);
     } else {
       me.boosts[m.b] = performance.now() + m.ms;
       sfx.boost(); UI.announce('', `${BOOSTS[m.b].icon} ${BOOSTS[m.b].name}!`, 1700);
@@ -614,7 +664,11 @@ const H = {
     S.scoresShown = false;
     const names = m.winners.map(nameOf), b = m.boss;
     clearMobs(); UI.show('boss', false);
-    if (b && b.horde) {
+    if (b && b.rogue) {
+      $('reTitle').textContent = names.length ? `🏆 ${names.join(' & ')} scored the most in round ${m.n}!` : `Round ${m.n} is over!`;
+      $('reFx').textContent = (b.kind === 'pve' ? `👹 The horde got to wave ${b.wave}. ` : b.kind === 'final' ? (b.bossRes === 'won' ? `🏆 ${b.name} was bonked! ` : `💀 ${b.name} is still standing. `) : '')
+        + (m.last ? 'That was the last round!' : `🪙 +${RG.roundGold} gold for everyone. The shop opens in a moment…`);
+    } else if (b && b.horde) {
       $('reTitle').textContent = `👹 You got to wave ${b.wave}! Top gremlin bonker: ${names.join(' & ') || 'nobody'}`;
       $('reFx').textContent = '';
     } else if (b) {
@@ -655,10 +709,10 @@ const H = {
     for (let i = 0; i < 6; i++) setTimeout(() => fx.burst(camera.position.x + (Math.random() - 0.5) * 30, camera.position.y - 5, camera.position.z + (Math.random() - 0.5) * 30, 60, CONFETTI, 14, 2.5, 0.4), i * 350);
   },
   lobby() {
-    S.phase = 'lobby'; S.inRound = false; S.mode = 'pvp';
+    S.phase = 'lobby'; S.inRound = false; S.mode = 'pvp'; S.rogue = false; S.ffa = false; S.rg = null; S.st = bodyStats(null); UI.setMaxHp(100);
     clearMobs();
     exitLock();
-    for (const id of ['hud', 'roundEnd', 'final', 'pause']) UI.show(id, false);
+    for (const id of ['hud', 'roundEnd', 'final', 'pause', 'shop', 'rgHud']) UI.show(id, false);
     UI.show('lobby'); UI.renderLobby(S);
   },
 };
@@ -681,7 +735,8 @@ document.addEventListener('keydown', e => {
   K[e.code] = true;
   if (S.inRound && e.code.startsWith('Digit')) { const w = Number(e.code.slice(5)) - 1; if (w >= 0 && w < GUN_COUNT) switchGun(w); }
   if (S.phase === 'vote') { if (e.code === 'KeyY') vote(true); else if (e.code === 'KeyN') vote(false); }
-  if (S.inRound && S.mode === 'boss' && e.code === 'KeyK' && !S.skipped) { S.skipped = true; send({ t: 'skip' }); sfx.tick(); }
+  if (S.inRound && S.rogue && (e.code === 'KeyQ' || e.code === 'KeyE')) useAbility(e.code === 'KeyQ' ? 0 : 1);
+  if (S.inRound && S.mode === 'boss' && !S.rogue && e.code === 'KeyK' && !S.skipped) { S.skipped = true; send({ t: 'skip' }); sfx.tick(); }
 });
 document.addEventListener('keyup', e => { K[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in K) K[k] = false; mouse.l = mouse.r = false; });
@@ -701,6 +756,7 @@ document.addEventListener('mousemove', e => {
 document.addEventListener('wheel', e => { if (S.locked && S.inRound) cycleGun(e.deltaY > 0 ? 1 : -1); }, { passive: true });
 document.addEventListener('pointerlockchange', () => {
   S.locked = document.pointerLockElement === canvas;
+  if (S.locked && S.phase === 'shop') { exitLock(); return; } // the shop needs a free mouse
   if (!S.locked) { mouse.l = mouse.r = false; for (const k in K) K[k] = false; }
   UI.show('pause', !S.locked && S.inRound);
 });
@@ -733,7 +789,8 @@ function updateMe(dt, now) {
   if (l > 1) { wx /= l; wz /= l; }
 
   // grapple: hold to zip, let go to drop, jump to hop off
-  const wantG = S.locked && (mouse.r || K.KeyE || K.ShiftLeft);
+  const wantG = S.locked && (mouse.r || K.ShiftLeft || (!S.rogue && K.KeyE)); // in rogue-like mode E is an ability key
+  const gStart = !!me.grapple; S.wishX = wx; S.wishZ = wz;
   if (wantG && !me.grapple && !me.gHeld && now >= me.grappleReady) {
     me.gHeld = true;
     const d = aimDir(), h = S.world.raycast(me.x, eyeY(), me.z, d.x, d.y, d.z, GRAPPLE_RANGE);
@@ -743,11 +800,12 @@ function updateMe(dt, now) {
   if (!wantG) { me.gHeld = false; if (me.grapple) { me.grapple = null; me.grappleReady = now + 350; } }
   if (me.grapple && K.Space && !me.jumpHeld) { me.grapple = null; me.grappleReady = now + 350; me.vy += 6; }
 
-  const had = !!me.grapple, wasGround = me.onGround, py = me.y, pvy = me.vy, wasSlide = me.sliding, wallT0 = me.wallT;
+  const had = !!me.grapple, wasGround = me.onGround, py = me.y, pvy = me.vy, wasSlide = me.sliding, wallT0 = me.wallT, hop0 = me.airHop || 0;
   stepPlayer(S.world, me, {
-    wx, wz, jump: !!K.Space, jumpPress: !!K.Space && !me.jumpHeld, crouch: S.locked && !!(K.KeyC || K.KeyQ),
-    speed: now < me.boosts[0] ? BOOST_MUL[0] : 1,
-    jumpMul: now < me.boosts[1] ? BOOST_MUL[1] : 1,
+    wx, wz, jump: !!K.Space, jumpPress: !!K.Space && !me.jumpHeld, crouch: S.locked && !!(K.KeyC || (!S.rogue && K.KeyQ)),
+    airJumps: S.st.airJumps, airOk: !gStart,
+    speed: (now < me.boosts[0] ? BOOST_MUL[0] : 1) * S.st.speed,
+    jumpMul: (now < me.boosts[1] ? BOOST_MUL[1] : 1) * S.st.jump,
     grav: now < me.boosts[2] ? BOOST_MUL[2] : 1,
     hang: true,
   }, dt);
@@ -758,6 +816,7 @@ function updateMe(dt, now) {
     sfx.wallJump(); S.dip = 0.35;
     fx.burst(me.x - me.wallN[0] * 0.4, me.y + 0.5, me.z - me.wallN[1] * 0.4, 10, [0xffffff, 0xdddddd, 0xffe066], 4, 0.5, 0.1);
   }
+  if ((me.airHop || 0) > hop0) { sfx.jump(); fx.burst(me.x, me.y, me.z, 8, [0xffffff, 0x9bf6ff], 3, 0.4, 0.1); } // Air Hop
   if (me.sliding && !wasSlide) sfx.slide();
   if (me.sliding && me.onGround && Math.random() < dt * 40) // dust kicked up behind a slide
     fx.spark(me.x + (Math.random() - 0.5) * 0.5, me.y + 0.1, me.z + (Math.random() - 0.5) * 0.5, -me.vx * 0.1, 1.5 + Math.random(), -me.vz * 0.1, 0.4, 0.14, 1, Math.random() < 0.5 ? 0xffffff : 0xffe066);
@@ -769,9 +828,40 @@ function updateMe(dt, now) {
 }
 
 const basisR = new THREE.Vector3(), basisU = new THREE.Vector3(), dirV = new THREE.Vector3();
+// the gun in my hand as I fire it right now (rogue-like modifiers, augments and Frenzy change its numbers)
+const gunNow = now => S.rogue && S.rg ? gunFor(me.cur, S.rg.b, now < me.frenzyUntil) : WEAPONS[me.cur];
+
+// Rogue-like: use the ability on Q (slot 0) or E (slot 1). The server does the ones that touch other Goobers;
+// the ones that only move me (dash, blink, leap) happen right here so they feel instant.
+function useAbility(s) {
+  const now = performance.now();
+  if (!me.alive || !S.locked || !S.rg || now < S.warmEnd) return;
+  const k = S.rg.b.abil[s];
+  if (!k) return;
+  if (now < me.abilAt[s]) { sfx.nope(); return; }
+  const A = abilityFor(k, S.rg.b), d = aimDir(), P = A.power;
+  me.abilAt[s] = now + A.cd * 1000; me.abilCd[s] = A.cd * 1000;
+  send({ t: 'abil', s, d: [d.x, d.y, d.z] });
+  if (k === 'dash') {
+    let dx = S.wishX, dz = S.wishZ;
+    if (Math.hypot(dx, dz) < 0.1) { dx = d.x; dz = d.z; }
+    const l = Math.hypot(dx, dz) || 1;
+    me.vx = dx / l * 24 * P; me.vz = dz / l * 24 * P; me.vy = Math.max(me.vy, 3.5); me.onGround = false;
+  } else if (k === 'leap') { me.vy = 19 * Math.sqrt(P); me.onGround = false; me.grapple = null; }
+  else if (k === 'blink') {
+    const max = 12 * P, h = S.world.raycast(me.x, eyeY(), me.z, d.x, d.y, d.z, max);
+    for (let dist = h ? Math.max(0, h.t - 0.8) : max; dist > 0.5; dist -= 0.5) { // step back until there is room to stand
+      const nx = me.x + d.x * dist, nz = me.z + d.z * dist, ny = Math.max(S.world.groundH(nx, nz), me.y + d.y * dist);
+      if (Math.abs(nx) > S.world.half - 0.5 || Math.abs(nz) > S.world.half - 0.5 || S.world.hit(nx, ny, nz) >= 0) continue;
+      fx.burst(me.x, me.y + 1, me.z, 20, [0xc65bff, 0xffffff], 6, 0.6, 0.12);
+      me.x = nx; me.y = ny; me.z = nz; me.vy = Math.max(me.vy, 0); me.grapple = null;
+      break;
+    }
+  } else if (k === 'frenzy') me.frenzyUntil = now + 5000 * P;
+}
 function tryFire(now) {
   if (!me.alive) { me.burstLeft = 0; return; }
-  const W = WEAPONS[me.cur];
+  const W = gunNow(now);
   if (me.burstLeft > 0) { // the rest of a burst fires by itself, even if you let go
     if (now < me.burstAt) return;
     me.burstLeft--; me.burstAt = now + W.gap * 1000;
@@ -798,7 +888,7 @@ function tryFire(now) {
     const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
     const wall = S.world.raycast(ox, oy, oz, dx, dy, dz, W.range);
     let tb = wall ? wall.t : W.range, target = null;
-    if (S.mode === 'pvp') for (const r of S.players.values()) { // in monster and horde rounds shots pass through team-mates
+    if (S.mode === 'pvp' || S.ffa) for (const r of S.players.values()) { // in monster and horde rounds shots pass through team-mates
       if (!r.alive) continue;
       const t = rayBox(ox, oy, oz, dx, dy, dz, r.x - 0.45, r.y, r.z - 0.45, r.x + 0.45, r.y + (r.flags & 64 ? DUCK_H + 0.05 : 1.85), r.z + 0.45);
       if (t >= 0 && t < tb) { tb = t; target = r; }
@@ -812,7 +902,8 @@ function tryFire(now) {
     fx.tracer(mz.x, mz.y, mz.z, ex, ey, ez, W.color);
     if (target) {
       const head = !target.isMob && ey > target.y + (target.flags & 64 ? 0.72 : 1.37);
-      hits.set(target.id, (hits.get(target.id) || 0) + W.dmg * (head ? 1.5 : 1));
+      const lucky = W.crit && Math.random() < W.crit ? 2 : 1, hunt = target.isMob && S.rg && S.rg.b.augs.includes('hunter') ? 1.4 : 1;
+      hits.set(target.id, (hits.get(target.id) || 0) + W.dmg * (head ? 1.5 : 1) * lucky * hunt);
       fx.burst(ex, ey, ez, 4, CONFETTI, 3, 0.4, 0.08);
     } else if (wall) fx.burst(ex, ey, ez, 3, [0xffffff, 0xdddddd], 2.5, 0.3, 0.07);
   }
@@ -934,7 +1025,7 @@ function updateHud(now) {
       for (const o of S.mobs.values()) if (!o.mini) boss = o;
       const pct = boss ? Math.max(0, Math.round(boss.hp / boss.maxHp * 100)) : (S.mobNames.size ? 0 : 100);
       const tally = S.skipNeed ? ` (${S.skipN}/${S.skipNeed})` : '';
-      const txt = pct + '|' + (S.skipped ? `You voted to skip${tally}` : `Press K to vote to skip${tally}`);
+      const txt = pct + '|' + (S.rogue ? 'Bonk it for score' : S.skipped ? `You voted to skip${tally}` : `Press K to vote to skip${tally}`);
       if (txt !== S.bossHud) { S.bossHud = txt; $('bossFill').style.width = pct + '%'; $('bossSkip').textContent = txt.split('|')[1]; }
     }
     if (S.mode === 'horde') {
@@ -946,6 +1037,7 @@ function updateHud(now) {
         $('bossSkip').textContent = !wave ? 'Get ready…' : left ? `${left} left` : 'Wave cleared! Next one is coming…';
       }
     }
+    if (S.rogue) RUI.hudCooldowns(now, me.abilAt, me.abilCd);
     $('grapFill').style.width = (me.grapple ? 100 : clamp(1 - (me.grappleReady - now) / 350, 0, 1) * 100) + '%';
     if (!me.alive && S.deathAt) $('dead').innerHTML = `💫 BONKED by ${esc(S.killer || '???')}!<br><small>Back in ${Math.max(0, Math.ceil((S.respawnAt - now) / 1000))}…</small>`;
     $('cross').style.display = me.alive ? '' : 'none';
@@ -954,7 +1046,7 @@ function updateHud(now) {
       $('cross').classList.toggle('grab', !!(h && h.t > 2.5));
     }
     const want = !!K.Tab;
-    if (want !== S.scoresShown) { S.scoresShown = want; UI.show('scores', want); if (want) $('scores').innerHTML = UI.scoreTable(S); }
+    if (want !== S.scoresShown) { S.scoresShown = want; UI.show('scores', want); if (want) $('scores').innerHTML = UI.scoreTable(S) + (S.rogue && S.rg ? `<div class="tabBuild">${RUI.buildHtml(S.rg)}</div>` : ''); }
   } else if (S.phase === 'vote') {
     const left = S.phaseEnd - now;
     $('reNext').textContent = S.phaseEnd && left > 0

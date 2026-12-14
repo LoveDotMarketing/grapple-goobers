@@ -148,3 +148,32 @@ table.sc tr.win td:first-child::after { content: " 👑"; }
 .wslot.own { opacity: .85; } .wslot.cur { opacity: 1; background: var(--pink); transform: translateY(-6px) scale(1.12); }
 #dead { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); font-size: 34px; text-align: center; background: rgba(43, 27, 75, .7); border-radius: 18px; padding: 8px 22px; }
 #scores { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(620px, 92vw); background: rgba(255, 248, 231, .95); color: var(--ink); text-shadow: none; border: 4px solid var(--ink); border-radius: 22px; padding: 14px 18px; }
+
+/* ---- rogue-like mode ---- */
+#rgHud { position: absolute; right: 16px; bottom: 92px; display: flex; gap: 8px; align-items: center; font-weight: 900; font-size: 20px; color: #fff; text-shadow: 0 2px 0 var(--ink); }
+#rgHud .ab { position: relative; width: 54px; height: 54px; border: 3px solid var(--ink); border-radius: 14px; background: rgba(43, 27, 75, .7); overflow: hidden; display: flex; align-items: center; justify-content: center; }
+#rgHud .ab span { font-size: 28px; } #rgHud .ab.empty { opacity: .35; }
+#rgHud .ab i { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: rgba(20, 10, 40, .78); }
+#rgHud .ab u { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 22px; text-decoration: none; }
+#rgHud .ab b { position: absolute; right: 3px; bottom: 0; font-size: 12px; }
+.panel.shop { width: min(1080px, 96vw); text-align: left; padding: 16px 20px; }
+.shopTop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; } .shopTop h2 { font-size: 26px; margin: 0; }
+#shopTimer { font-weight: 900; font-size: 24px; white-space: nowrap; }
+.shopCols { display: flex; gap: 18px; margin-top: 8px; } .shopL { flex: 1.35; min-width: 0; } .shopR { flex: 1; min-width: 0; max-height: 66vh; overflow: auto; }
+.shopR h3 { margin: 0 0 6px; font-size: 20px; }
+#shopGold { font-weight: 900; font-size: 20px; margin-bottom: 8px; white-space: pre; }
+#shopOffers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.offer { position: relative; border: 3px solid var(--ink); border-radius: 14px; background: #fff; padding: 20px 8px 8px; text-align: center; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-height: 148px; }
+.offer:hover { transform: translateY(-2px); } .offer.picked { outline: 4px solid var(--pink); }
+.offer em { position: absolute; top: 3px; left: 0; right: 0; font-style: normal; font-size: 11px; font-weight: 900; text-transform: uppercase; opacity: .6; }
+.offer span { font-size: 30px; line-height: 1.1; } .offer b { font-size: 15px; } .offer small { font-size: 12px; flex: 1; } .offer i { font-style: normal; font-weight: 900; }
+.offer.gun { background: #e7f5ff; } .offer.wmod { background: #fff4e6; } .offer.abil { background: #f3f0ff; } .offer.amod { background: #ffe3ec; } .offer.aug { background: #ebfbee; }
+.offer.no { cursor: default; } .offer.poor { opacity: .55; } .offer.sold { opacity: .3; }
+#shopPick { margin: 8px 0; padding: 8px; border: 3px dashed var(--ink); border-radius: 12px; background: #fff; font-size: 14px; } #shopPick button { margin: 3px; }
+.shopL .row { margin-top: 10px; } .shopHelp { font-size: 12px; opacity: .75; margin-top: 8px; }
+.bstats { display: flex; flex-wrap: wrap; gap: 6px 12px; font-weight: 900; }
+#shopBuild h4, #scores h4 { margin: 8px 0 3px; font-size: 13px; text-transform: uppercase; opacity: .6; }
+.brow { border-bottom: 2px solid rgba(43, 27, 75, .12); padding: 3px 0; font-size: 14px; } .brow small { display: block; font-size: 12px; opacity: .75; }
+.chip { display: inline-block; border: 2px solid var(--ink); border-radius: 10px; background: #fff; padding: 0 6px; margin: 2px 3px 2px 0; font-size: 12px; font-weight: 700; } .none { font-size: 12px; opacity: .55; }
+#scores .tabBuild { text-align: left; margin-top: 8px; font-size: 13px; }
+@media (max-width: 820px) { .shopCols { flex-direction: column; } #shopOffers { grid-template-columns: repeat(2, 1fr); } }

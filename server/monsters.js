@@ -93,15 +93,16 @@ export function hurtMob(G, m, byId, amt, w, api) {
   m.hp -= amt;
   const by = G.ents.get(byId);
   if (by && !m.mini) by.dmg += amt;
+  if (by && api.onMobHurt) api.onMobHurt(by, m, amt, w);
   api.cast({ t: 'dmg', to: m.id, by: byId, a: amt, hp: m.hp });
   if (m.hp > 0) return;
   m.alive = false; m.laser = 0; m.tgt = null; m.killer = byId;
   api.cast({ t: 'mdead', id: m.id, by: byId, w });
-  if (horde) { if (by) { by.kills++; by.total++; G.scoreDirty = true; } } // a gremlin counts as a bonk
+  if (horde) { if (by) { by.kills++; by.total++; G.scoreDirty = true; if (api.onMobKill) api.onMobKill(by, m); } } // a gremlin counts as a bonk
   else if (m.mini) {
     m.respawnAt = Date.now() + MINI_RESPAWN;
     if (by) { by.kills++; by.total++; api.cast(api.scores()); } // a mini counts as a bonk
-  } else api.onBossDead(m);
+  } else api.onBossDead(m, by);
 }
 
 // laser eyes: pick someone in range and in view, warm up (so they can run for cover), then burn

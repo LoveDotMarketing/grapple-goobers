@@ -2,6 +2,7 @@
 // plus pickups and name tags.
 import * as THREE from 'three';
 import { WEAPONS, BOOSTS } from '/shared/constants.js';
+import { STATS } from '/shared/rogue.js';
 import { buildGun } from './character.js';
 
 let gridTex = null;
@@ -196,9 +197,9 @@ export function makePickup(p) {
         const gun = buildGun(t); gun.scale.setScalar(2.3); gun.position.z = 0.2; item.add(gun);
         pad.material.color.setHex(WEAPONS[t].color); beacon.material.color.setHex(WEAPONS[t].color);
       } else {
-        const B = BOOSTS[t];
+        const B = p.k === 's' ? STATS[t] : BOOSTS[t]; // 's' = a permanent bonus (rogue-like)
         const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: iconTexture(B.icon, B.color) }));
-        sp.scale.set(1.1, 1.1, 1); item.add(sp);
+        sp.scale.set(p.k === 's' ? 0.8 : 1.1, p.k === 's' ? 0.8 : 1.1, 1); item.add(sp);
         pad.material.color.setHex(B.color);
       }
     },

@@ -12,6 +12,7 @@ import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from 
 import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
+import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, newBuild, bodyStats, gunFor, abilityFor } from './shared/rogue.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -22,7 +23,8 @@ const MAX_ROOMS = 40;   // rooms at once (keeps a public server from being flood
 const MAX_SAVED = 200;  // saved maps kept on disk
 const MAX_SOCKETS = 400;
 const BOSS_EVERY = Number(process.env.BOSS_EVERY) || 3; // a monster round every this many rounds
-const TEST_FX = process.env.TEST_FX || null;           // for testing: give round 1 a twist ('bonus' or 'minis')
+const TEST_FX = process.env.TEST_FX || null;
+const TEST_RG_ROUND = Number(process.env.TEST_RG_ROUND) || 1; // for testing: start a rogue-like match at this round           // for testing: give round 1 a twist ('bonus' or 'minis')
 const BREAK_REACH = 2.3;                               // an explosion breaks things this close to it (metres)
 fs.mkdirSync(MAPS, { recursive: true });
 
@@ -62,12 +64,13 @@ function newRoom(code, open) {
   return {
     code,
     phase: 'lobby', // lobby | playing | vote | results | final
-    settings: { open, map: 'random', size: 'medium', guns: 'random', bots: 3, skill: 'easy', rounds: 5, minutes: 3, monsters: true, horde: 'off' },
+    settings: { open, map: 'random', size: 'medium', guns: 'random', bots: 3, skill: 'easy', rounds: 5, minutes: 3, monsters: true, horde: 'off', mode: 'classic' },
     ents: new Map(), nextId: 1, hostId: 0,
     round: 0, map: null, world: null, nav: null, savedId: null,
     pickups: [], projs: [], nextProj: 1, roundGun: -1,
     endsAt: 0, warmUntil: 0, phaseUntil: 0, votes: new Map(), voteOpen: false, snapAcc: 0,
     // modes: 'pvp', 'boss' (monster round) or 'horde' (everyone against waves of gremlins); fx is this round's twist ('bonus' guns or 'minis'), pendingFx the next one's
+    rogue: false, rounds: 5, ffa: false, // rogue = a rogue-like match is running; ffa = a giant is about but Goobers still fight each other
     mode: 'pvp', mobs: [], nextMob: 10001, fx: null, pendingFx: null, bossRes: null, bossName: '', skips: new Set(),
   };
 }
@@ -124,10 +127,11 @@ function makeEnt(name, look, bot, ws) {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, onGround: false, grapple: null, grappleT: 0,
     hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0],
     kills: 0, deaths: 0, wins: 0, total: 0, dmg: 0, respawnAt: 0, safeUntil: 0, lastFire: 0, nextFire: 0, ai: null,
+    rg: G.rogue ? newBuild() : null, rs: 0, abilAt: [0, 0], frenzyUntil: 0, hurtAt: 0, regenAcc: 0, usedSecond: false, ready: false, rgDirty: false,
   };
 }
-const roster = () => ({ t: 'roster', host: G.hostId, list: [...G.ents.values()].map(e => ({ id: e.id, name: e.name, look: e.look, bot: e.bot, kills: e.kills, deaths: e.deaths, wins: e.wins, total: e.total, dmg: e.dmg })) });
-const scores = () => ({ t: 'score', s: [...G.ents.values()].map(e => [e.id, e.kills, e.deaths, e.wins, e.total, e.dmg]) });
+const roster = () => ({ t: 'roster', host: G.hostId, list: [...G.ents.values()].map(e => ({ id: e.id, name: e.name, look: e.look, bot: e.bot, kills: e.kills, deaths: e.deaths, wins: e.wins, total: e.total, dmg: e.dmg, score: e.rg ? e.rg.score : 0, gold: e.rg ? e.rg.gold : 0 })) });
+const scores = () => ({ t: 'score', s: [...G.ents.values()].map(e => [e.id, e.kills, e.deaths, e.wins, e.total, e.dmg, e.rg ? e.rg.score : 0, e.rg ? e.rg.gold : 0]) });
 
 function lanUrls() {
   const out = [];
@@ -139,8 +143,10 @@ function lanUrls() {
 
 // ---------------- spawning ----------------
 function resetForSpawn(e) {
-  e.hp = MAX_HP; e.alive = true; e.duck = 0; e.grapple = null; e.grappleT = 0; e.vx = e.vy = e.vz = 0; e.onGround = false; e.boosts = [0, 0, 0];
-  if (G.mode === 'boss') { e.inv = ALL_GUNS; e.cur = 2; } // everybody gets every gun to fight the giant
+  e.hp = e.rg ? bodyStats(e.rg).maxHp : MAX_HP; e.alive = true; e.duck = 0; e.grapple = null; e.grappleT = 0; e.vx = e.vy = e.vz = 0; e.onGround = false; e.boosts = [0, 0, 0];
+  e.frenzyUntil = 0;
+  if (G.rogue) { if (!(e.inv & (1 << e.cur))) e.cur = 0; } // rogue-like: you keep the guns you have collected
+  else if (G.mode === 'boss') { e.inv = ALL_GUNS; e.cur = 2; } // everybody gets every gun to fight the giant
   else if (G.roundGun >= 0) { e.inv = G.fx === 'bonus' ? ALL_GUNS : 1 << G.roundGun; e.cur = G.roundGun; }
   else { const g = 1 + rand(GUN_COUNT - 1); e.inv = 1 | (1 << g); e.cur = g; } // the Pew Pew plus one random bigger gun
   e.safeUntil = Date.now() + 2000; e.pitch = 0;
@@ -161,7 +167,7 @@ const spawnMsg = e => ({ t: 'spawn', id: e.id, x: e.x, y: e.y, z: e.z, yaw: e.ya
 function buildPickups() {
   G.pickups = [];
   const m = G.map, s = G.settings, bonus = G.fx === 'bonus'; // a bonus round has guns and boosts everywhere
-  if (s.guns !== 'roulette') {
+  if (s.guns !== 'roulette' || G.rogue) {
     let spots = m.gunSpots.slice();
     if (s.guns === 'random') shuffle(spots);
     // fixed spots: the map only knows the older guns, so every 4th spot holds the Rat-a-Tat
@@ -169,13 +175,17 @@ function buildPickups() {
   }
   const bs = shuffle(m.boostSpots.slice()).slice(0, Math.max(3, Math.round(m.boostSpots.length * (bonus ? 0.5 : 0.25))));
   for (const b of bs) G.pickups.push({ k: 'b', t: rand(3), x: b.x, y: b.y, z: b.z, on: true, at: 0 });
+  if (G.rogue) { // little permanent bonuses lying around the map; each can be grabbed once per round
+    const n = Math.min(m.spawns.length, 5 + humans().length * 2);
+    for (const sp of shuffle(m.spawns.slice()).slice(0, n)) G.pickups.push({ k: 's', t: rand(STATS.length), x: sp.x, y: sp.y + 0.15, z: sp.z, on: true, at: Infinity });
+  }
 }
 
 function roundMsg(e) {
   const now = Date.now();
   return {
-    t: 'round', n: G.round, of: G.settings.rounds, map: G.map, guns: G.settings.guns, gun: G.roundGun, saved: !!G.savedId,
-    gone: G.gone, mode: G.mode, fx: G.fx, boss: G.mode === 'boss' && G.mobs[0] ? G.mobs[0].kind : -1,
+    t: 'round', n: G.round, of: G.rounds, map: G.map, guns: G.settings.guns, gun: G.roundGun, saved: !!G.savedId,
+    gone: G.gone, mode: G.mode, fx: G.fx, rg: G.rogue, ffa: G.ffa, kind: G.rogue ? roundKind(G.round) : '', boss: G.mode === 'boss' && G.mobs[0] ? G.mobs[0].kind : -1,
     ms: Math.max(0, G.endsAt - now), warm: Math.max(0, G.warmUntil - now),
     pickups: G.pickups.map(p => [p.k, p.t, p.x, p.y, p.z, p.on ? 1 : 0]),
     you: { x: e.x, y: e.y, z: e.z, yaw: e.yaw, inv: e.inv, cur: e.cur },
@@ -194,9 +204,15 @@ function syncBots() {
 
 function startMatch() {
   for (const e of G.ents.values()) { e.wins = 0; e.total = 0; }
+  G.rogue = G.settings.mode === 'rogue'; G.rounds = G.rogue ? RG.rounds : G.settings.rounds; G.ffa = false;
   syncBots();
   G.round = 0; G.roundGun = -1; G.pendingFx = null;
-  nextRound();
+  if (G.rogue) { // everyone starts with just the Pew Pew and some pocket money, then goes shopping
+    for (const e of G.ents.values()) { e.rg = newBuild(); e.inv = 1; e.cur = 0; }
+    G.round = TEST_RG_ROUND - 1;
+    cast(roster());
+    toShop();
+  } else { for (const e of G.ents.values()) e.rg = null; nextRound(); }
 }
 
 function nextRound() {
@@ -223,11 +239,17 @@ function nextRound() {
     const w = b.x1 - b.x0, h = b.y1 - b.y0, d = b.z1 - b.z0;
     if (b.y1 > 0.45 && Math.max(w, d) <= 10 && h <= 5 && w * h * d <= 40) G.breakable.push(i);
   });
-  if (s.guns === 'roulette') { let g; do { g = rand(GUN_COUNT); } while (g === G.roundGun); G.roundGun = g; } else G.roundGun = -1;
+  if (s.guns === 'roulette' && !G.rogue) { let g; do { g = rand(GUN_COUNT); } while (g === G.roundGun); G.roundGun = g; } else G.roundGun = -1;
   // every 3rd round is a monster round; the round after one gets a twist that depends on how it went
   G.mode = s.monsters && G.round % BOSS_EVERY === 0 ? 'boss' : 'pvp';
   // horde rounds: everyone teams up against waves of gremlins (every round, or every other round)
   if (G.mode === 'pvp' && (s.horde === 'all' || (s.horde === 'some' && G.round % 2 === 0))) G.mode = 'horde';
+  G.ffa = false;
+  if (G.rogue) { // rogue-like: odd rounds Goober vs Goober, even rounds the horde, the last round a free-for-all with a giant
+    const kind = roundKind(G.round);
+    G.mode = kind === 'pvp' ? 'pvp' : kind === 'pve' ? 'horde' : 'boss';
+    G.ffa = kind === 'final'; G.pendingFx = null;
+  }
   if (G.mode === 'pvp') { G.fx = G.pendingFx; G.pendingFx = null; } else G.fx = null;
   if (TEST_FX && G.round === 1 && G.mode === 'pvp') G.fx = TEST_FX;
   G.mobs = []; G.bossRes = null; G.skips = new Set();
@@ -236,21 +258,27 @@ function nextRound() {
   const now = Date.now();
   G.warmUntil = now + 4000; G.endsAt = G.warmUntil + s.minutes * 60000;
   G.phase = 'playing';
-  for (const e of G.ents.values()) { e.alive = false; e.kills = 0; e.deaths = 0; e.dmg = 0; }
+  for (const e of G.ents.values()) { e.alive = false; e.kills = 0; e.deaths = 0; e.dmg = 0; e.rs = 0; e.usedSecond = false; e.abilAt = [0, 0]; }
   for (const e of G.ents.values()) { resetForSpawn(e); placeAtSpawn(e); e.safeUntil = G.warmUntil + 1500; }
-  if (G.mode === 'boss') G.bossName = spawnBoss(G).name;
-  else if (G.mode === 'horde') startHorde(G, now);
+  if (G.mode === 'boss') { const b = spawnBoss(G); G.bossName = b.name; if (G.ffa) b.hp = b.maxHp = Math.round(b.maxHp * 0.5); } // Goobers are busy with each other too
+  else if (G.mode === 'horde') { startHorde(G, now); if (G.rogue) G.horde.wave = Math.max(0, G.round / 2 - 1); } // later horde rounds start on a later wave
   else if (G.fx === 'minis') spawnMinis(G);
   cast(roster());
-  for (const e of G.ents.values()) if (e.ws) send(e.ws, roundMsg(e));
-  console.log(`Round ${G.round}/${s.rounds}: "${map.name}" (${map.size}, ${map.boxes.length} boxes)${G.mode === 'boss' ? ' MONSTER ROUND: ' + G.bossName : G.mode === 'horde' ? ' HORDE ROUND' : G.fx ? ' twist: ' + G.fx : ''}`);
+  for (const e of G.ents.values()) if (e.ws) { send(e.ws, roundMsg(e)); if (e.rg) sendRg(e); }
+  console.log(`Round ${G.round}/${G.rounds}: "${map.name}" (${map.size}, ${map.boxes.length} boxes)${G.mode === 'boss' ? ' MONSTER ROUND: ' + G.bossName : G.mode === 'horde' ? ' HORDE ROUND' : G.fx ? ' twist: ' + G.fx : ''}`);
 }
 
 function endRound() {
   let winners, boss = null;
-  if (G.mode === 'boss') {
+  if (G.rogue) { // the round goes to whoever scored the most in it; everyone gets some gold to spend
+    const list = [...G.ents.values()].sort((a, b) => b.rs - a.rs);
+    const top = list.length ? list[0].rs : 0;
+    winners = top > 0 ? list.filter(e => e.rs === top) : [];
+    for (const e of G.ents.values()) if (e.rg) e.rg.gold += RG.roundGold;
+    boss = { rogue: true, kind: roundKind(G.round), wave: G.horde && G.mode === 'horde' ? G.horde.wave : 0, bossRes: G.bossRes, name: G.bossName };
+  } else if (G.mode === 'boss') {
     // won = the giant was beaten in time. The round goes to whoever hurt it the most.
-    const res = G.bossRes || 'lost', last = G.round >= G.settings.rounds;
+    const res = G.bossRes || 'lost', last = G.round >= G.rounds;
     const list = [...G.ents.values()].sort((a, b) => b.dmg - a.dmg);
     const top = list.length ? list[0].dmg : 0;
     winners = res === 'won' && top > 0 ? list.filter(e => e.dmg === top) : [];
@@ -265,10 +293,10 @@ function endRound() {
   for (const e of winners) e.wins++;
   for (const e of G.ents.values()) { e.alive = false; e.grapple = null; }
   G.projs = []; G.mobs = [];
-  G.voteOpen = !G.savedId; G.votes = new Map();
+  G.voteOpen = !G.savedId && !G.rogue; G.votes = new Map(); // rogue-like has a shop between rounds instead of the map vote
   G.phase = 'vote'; G.phaseUntil = Date.now() + (G.voteOpen ? 15000 : 8000);
   cast(scores());
-  cast({ t: 'roundEnd', n: G.round, of: G.settings.rounds, winners: winners.map(e => e.id), canVote: G.voteOpen, ms: G.phaseUntil - Date.now(), last: G.round >= G.settings.rounds, name: G.map.name, boss });
+  cast({ t: 'roundEnd', n: G.round, of: G.rounds, winners: winners.map(e => e.id), canVote: G.voteOpen, ms: G.phaseUntil - Date.now(), last: G.round >= G.rounds, name: G.map.name, boss });
 }
 
 function tally() { let yes = 0, no = 0; for (const v of G.votes.values()) v ? yes++ : no++; return { yes, no }; }
@@ -291,9 +319,10 @@ function finishVote() {
     cast({ t: 'voteResult', saved, full, name: G.map.name, yes, no });
   }
   G.voteOpen = false;
-  if (G.round >= G.settings.rounds) {
-    const list = [...G.ents.values()].sort((a, b) => b.wins - a.wins || b.total - a.total);
-    const champs = list.length ? list.filter(e => e.wins === list[0].wins && e.total === list[0].total).map(e => e.id) : [];
+  if (G.round >= G.rounds) {
+    const sc = e => e.rg ? e.rg.score : 0;
+    const list = [...G.ents.values()].sort((a, b) => G.rogue ? sc(b) - sc(a) : (b.wins - a.wins || b.total - a.total));
+    const champs = !list.length ? [] : G.rogue ? list.filter(e => sc(e) === sc(list[0])).map(e => e.id) : list.filter(e => e.wins === list[0].wins && e.total === list[0].total).map(e => e.id);
     G.phase = 'final'; G.phaseUntil = Date.now() + 15000;
     cast(scores());
     cast({ t: 'final', champs, ms: 15000 });
@@ -303,7 +332,7 @@ function finishVote() {
 }
 
 function toLobby() {
-  G.phase = 'lobby'; G.round = 0;
+  G.phase = 'lobby'; G.round = 0; G.rogue = false; G.ffa = false;
   for (const e of [...G.ents.values()]) if (e.bot) G.ents.delete(e.id);
   for (const e of G.ents.values()) e.alive = false;
   cast({ t: 'lobby' });
@@ -313,32 +342,42 @@ function toLobby() {
 // ---------------- combat ----------------
 function damage(e, byId, amt, w) {
   if (!e || !e.alive || G.phase !== 'playing') return;
-  if (G.mode !== 'pvp' && byId !== e.id && G.ents.has(byId)) return; // in monster and horde rounds everyone is on the same team
+  if (G.mode !== 'pvp' && !G.ffa && byId !== e.id && G.ents.has(byId)) return; // in monster and horde rounds everyone is on the same team
   const now = Date.now();
   if (now < e.safeUntil) return;
   amt = Math.round(amt);
   if (!(amt > 0)) return;
-  e.hp -= amt;
+  e.hp -= amt; e.hurtAt = now;
+  const k0 = G.ents.get(byId);
+  if (e.rg) {
+    if (w === -2 && e.rg.augs.includes('thorns')) { const mob = G.mobs.find(o => o.id === byId); if (mob) hurtMob(G, mob, e.id, 20, -5, mobApi); } // Spiky
+    if (e.hp <= 0 && !e.usedSecond && e.rg.augs.includes('second')) { e.usedSecond = true; e.hp = 1; e.safeUntil = now + 2000; cast({ t: 'abil', id: e.id, k: 'second' }); } // Second Wind
+  }
+  if (k0 && k0 !== e && k0.rg) onDealt(k0, amt, w);
   cast({ t: 'dmg', to: e.id, by: byId, a: amt, hp: Math.max(0, e.hp) });
   if (e.hp <= 0) {
     e.hp = 0; e.alive = false; e.grapple = null; e.deaths++; e.respawnAt = now + 3000;
     const k = G.ents.get(byId);
-    if (k && k !== e) { k.kills++; k.total++; }
+    if (k && k !== e) { k.kills++; k.total++; award(k, RG.player.score, RG.player.gold); }
     cast({ t: 'kill', k: byId, v: e.id, w });
     cast(scores());
+    if (e.rg && e.rg.augs.includes('gift')) explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 90, radius: 6, noSelf: true }); // Parting Gift
   }
 }
 
-function spawnProj(owner, w, o, d) {
-  const W = WEAPONS[w];
+// E (optional) = the gun as this Goober fires it in a rogue-like match (see gunFor)
+function spawnProj(owner, w, o, d, E) {
+  const W = E || WEAPONS[w];
   const p = { id: G.nextProj++, by: owner.id, w, x: o[0], y: o[1], z: o[2], vx: d[0] * W.speed, vy: d[1] * W.speed + (W.grav ? 3 : 0), vz: d[2] * W.speed, t: 0, grav: W.grav || 0, fuse: W.fuse, rest: false };
+  if (E) { p.dmg = E.dmg; p.radius = E.radius; p.crit = E.crit; p.leech = E.leech; p.hunter = !!(owner.rg && owner.rg.augs.includes('hunter')); }
   G.projs.push(p);
   cast({ t: 'proj', id: p.id, by: p.by, w, o: [r2(p.x), r2(p.y), r2(p.z)], v: [r2(p.vx), r2(p.vy), r2(p.vz)] });
 }
 
 function explode(p) {
-  const W = WEAPONS[p.w];
-  cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by });
+  const W0 = WEAPONS[p.w], lucky = p.crit && Math.random() < p.crit ? 2 : 1;
+  const W = { radius: p.radius || W0.radius, dmg: (p.dmg || W0.dmg) * lucky };
+  cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: r2(W.radius) });
   // smash whatever small bits of the map are right next to the blast
   const bust = [], B = G.map.boxes;
   for (const i of G.breakable) {
@@ -350,7 +389,7 @@ function explode(p) {
   const owner = G.ents.get(p.by); // a bot's rockets and grenades hit as softly as its difficulty says
   const botMul = owner && owner.bot ? (SKILLS[G.settings.skill] || SKILLS.normal).dmg : 1;
   for (const e of [...G.ents.values()]) {
-    if (!e.alive) continue;
+    if (!e.alive || (p.noSelf && e.id === p.by)) continue;
     const dx = e.x - p.x, dy = e.y + 0.9 - p.y, dz = e.z - p.z, d = Math.hypot(dx, dy, dz);
     if (d >= W.radius) continue;
     if (d > 0.8 && G.world.raycast(p.x, p.y, p.z, dx / d, dy / d, dz / d, d - 0.5)) continue; // behind cover
@@ -362,7 +401,7 @@ function explode(p) {
     if (!m.alive) continue;
     const cx = Math.max(m.x - m.r, Math.min(m.x + m.r, p.x)), cy = Math.max(m.y, Math.min(m.y + m.h, p.y)), cz = Math.max(m.z - m.r, Math.min(m.z + m.r, p.z));
     const d = Math.hypot(cx - p.x, cy - p.y, cz - p.z);
-    if (d < W.radius) hurtMob(G, m, p.by, Math.max(8, W.dmg * Math.pow(1 - d / W.radius, 0.8)) * botMul, p.w, mobApi);
+    if (d < W.radius) hurtMob(G, m, p.by, Math.max(8, W.dmg * Math.pow(1 - d / W.radius, 0.8)) * botMul * (p.hunter ? 1.4 : 1), p.w, mobApi);
   }
 }
 
@@ -393,7 +432,7 @@ function stepProjs(dt) {
 }
 
 function botFire(b, sk, now) {
-  const W = WEAPONS[b.cur];
+  const W = b.rg ? gunFor(b.cur, b.rg, false) : WEAPONS[b.cur];
   b.nextFire = now + W.cd * 1000 / sk.rate;
   if (W.burst) { // quick shots inside a burst, then the normal wait
     b.burstN = (b.burstN || 0) + 1;
@@ -406,7 +445,7 @@ function botFire(b, sk, now) {
   };
   if (W.kind === 'proj') {
     const d = dirFor(0.01);
-    spawnProj(b, b.cur, [ox + d[0] * 0.6, oy + d[1] * 0.6 - 0.1, oz + d[2] * 0.6], d);
+    spawnProj(b, b.cur, [ox + d[0] * 0.6, oy + d[1] * 0.6 - 0.1, oz + d[2] * 0.6], d, b.rg ? W : null);
     return;
   }
   const ends = [], hits = new Map();
@@ -424,7 +463,7 @@ function botFire(b, sk, now) {
       if (t >= 0 && t < tb) { tb = t; he = m; }
     }
     ends.push([r2(ox + d[0] * tb), r2(oy + d[1] * tb), r2(oz + d[2] * tb)]);
-    if (he) hits.set(he, (hits.get(he) || 0) + W.dmg * sk.dmg);
+    if (he) hits.set(he, (hits.get(he) || 0) + W.dmg * sk.dmg * (W.crit && Math.random() < W.crit ? 2 : 1));
   }
   cast({ t: 'shot', id: b.id, w: b.cur, o: [r2(ox), r2(oy), r2(oz)], e: ends });
   for (const [e, d] of hits) { if (e.mob) hurtMob(G, e, b.id, d, b.cur, mobApi); else damage(e, b.id, d, b.cur); }
@@ -433,8 +472,117 @@ const botApi = { botFire };
 // what the monster code may call back into
 const mobApi = {
   cast, damage, scores,
-  onBossDead() { G.bossRes = 'won'; G.endsAt = Math.min(G.endsAt, Date.now() + 3500); }, // a moment to celebrate, then the round ends
+  onBossDead(m, by) { // a moment to celebrate, then the round ends (in the rogue-like final the fight goes on)
+    G.bossRes = 'won';
+    if (G.ffa) { if (by) award(by, RG.bossKill.score, RG.bossKill.gold); } else G.endsAt = Math.min(G.endsAt, Date.now() + 3500);
+  },
+  // rogue-like: score and gold for hurting and bonking monsters, and healing from leech
+  onMobHurt(by, m, amt, w) {
+    if (!by.rg) return;
+    onDealt(by, amt, w);
+    if (m.horde === undefined && !m.mini) { by.bossAcc = (by.bossAcc || 0) + amt; const n = Math.floor(by.bossAcc / RG.bossPer); if (n) { by.bossAcc -= n * RG.bossPer; award(by, n, n / 2); } }
+  },
+  onMobKill(by, m) { if (m.horde !== undefined) { const g = RG.gremlin[m.horde] || RG.gremlin[0]; award(by, g[0], g[1]); } },
 };
+
+// ---------------- rogue-like mode ----------------
+const heal = (e, amt) => { if (e.alive && amt > 0) e.hp = Math.min(bodyStats(e.rg).maxHp, Math.round(e.hp + amt)); };
+function award(e, score, gold) {
+  if (!G.rogue || !e.rg) return;
+  e.rg.score += Math.round(score); e.rs += Math.round(score);
+  e.rg.goldAcc = (e.rg.goldAcc || 0) + gold * bodyStats(e.rg).gold;
+  const whole = Math.floor(e.rg.goldAcc); e.rg.goldAcc -= whole; e.rg.gold += whole;
+  e.rgDirty = true; G.scoreDirty = true;
+}
+// e just did amt damage with gun w: leech and vampire heal a share of it
+function onDealt(e, amt, w) {
+  if (!e.rg || !(w >= 0)) return;
+  const L = gunFor(w, e.rg, false).leech;
+  if (L) { e.leechAcc = (e.leechAcc || 0) + amt * L; if (e.leechAcc >= 1) { const n = Math.floor(e.leechAcc); e.leechAcc -= n; heal(e, n); } }
+}
+const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats }, inv: e.inv, offers: e.rg.offers || [], ready: e.ready });
+const sendRg = e => { e.rgDirty = false; if (e.ws) send(e.ws, rgMsg(e)); };
+
+// Six things for this Goober's shop: a mix of guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
+function rollOffers(e) {
+  const b = e.rg, pool = [];
+  for (let w = 1; w < GUN_COUNT; w++) if (!(e.inv & (1 << w))) pool.push({ c: 'gun', k: w, wt: 1.6 });
+  for (const k in WMODS) pool.push({ c: 'wmod', k, wt: 1 });
+  for (const k in ABILITIES) if (!b.abil.includes(k)) pool.push({ c: 'abil', k, wt: b.abil.includes(null) ? 1.3 : 0.6 });
+  if (b.abil.some(a => a)) for (const k in AMODS) pool.push({ c: 'amod', k, wt: 1.2 });
+  for (const k in AUGMENTS) if (!b.augs.includes(k)) pool.push({ c: 'aug', k, wt: 0.9 });
+  const out = [];
+  while (out.length < RG.offers && pool.length) {
+    let r = Math.random() * pool.reduce((a, o) => a + o.wt, 0), i = 0;
+    while (i < pool.length - 1 && (r -= pool[i].wt) > 0) i++;
+    const o = pool.splice(i, 1)[0];
+    out.push({ c: o.c, k: o.k, sold: false });
+  }
+  b.offers = out;
+}
+// Buy offer i. to = which gun / ability slot / ability it goes on (when that matters).
+function buy(e, i, to) {
+  const b = e.rg, o = b.offers && b.offers[i];
+  if (!o || o.sold) return false;
+  const cost = RG.price[o.c];
+  if (b.gold < cost) return false;
+  if (o.c === 'gun') { if (e.inv & (1 << o.k)) return false; e.inv |= 1 << o.k; }
+  else if (o.c === 'wmod') {
+    if (!Number.isInteger(to) || to < 0 || to >= GUN_COUNT || !(e.inv & (1 << to))) return false;
+    const l = b.mods[to] || (b.mods[to] = []);
+    if (l.includes(o.k)) return false;
+    if (l.length >= RG.modsPerGun) l.shift(); // a full gun drops its oldest modifier
+    l.push(o.k);
+  } else if (o.c === 'abil') {
+    if ((to !== 0 && to !== 1) || b.abil.includes(o.k)) return false;
+    if (b.abil[to]) delete b.amods[b.abil[to]]; // the old ability and its modifiers are gone
+    b.abil[to] = o.k;
+  } else if (o.c === 'amod') {
+    if (typeof to !== 'string' || !b.abil.includes(to)) return false;
+    const l = b.amods[to] || (b.amods[to] = []);
+    if (l.includes(o.k)) return false;
+    if (l.length >= RG.modsPerAbility) l.shift();
+    l.push(o.k);
+  } else if (o.c === 'aug') { if (b.augs.includes(o.k)) return false; b.augs.push(o.k); }
+  else return false;
+  b.gold -= cost; o.sold = true;
+  return true;
+}
+// bots go shopping too: guns, gun modifiers and augments (they do not use abilities)
+function botShop(e) {
+  for (let n = 0; n < 3; n++) {
+    const picks = e.rg.offers.map((o, i) => [o, i]).filter(([o]) => !o.sold && ['gun', 'wmod', 'aug'].includes(o.c) && RG.price[o.c] <= e.rg.gold);
+    if (!picks.length) return;
+    const [o, i] = picks[rand(picks.length)], guns = [];
+    for (let w = 0; w < GUN_COUNT; w++) if (e.inv & (1 << w)) guns.push(w);
+    if (!buy(e, i, o.c === 'wmod' ? guns[rand(guns.length)] : undefined)) o.sold = true;
+  }
+}
+function toShop() {
+  G.phase = 'shop'; G.phaseUntil = Date.now() + RG.shopMs;
+  for (const e of G.ents.values()) {
+    if (!e.rg) e.rg = newBuild();
+    e.alive = false; e.ready = false; rollOffers(e);
+    if (e.bot) botShop(e);
+  }
+  cast(scores());
+  const next = G.round + 1;
+  for (const e of G.ents.values()) if (e.ws) { send(e.ws, { t: 'shop', ms: RG.shopMs, next, of: G.rounds, kind: roundKind(next) }); sendRg(e); }
+}
+// A Goober uses the ability in slot s (0 = Q, 1 = E), looking along d.
+function useAbility(e, s, d, now) {
+  const k = e.rg.abil[s];
+  if (!k || now < e.abilAt[s] - 200) return;
+  const A = abilityFor(k, e.rg), P = A.power;
+  e.abilAt[s] = now + A.cd * 1000;
+  if (A.heal) heal(e, A.heal);
+  if (k === 'snack') heal(e, 40 * P);
+  else if (k === 'bubble') e.safeUntil = Math.max(e.safeUntil, now + 2000 * P);
+  else if (k === 'frenzy') e.frenzyUntil = now + 5000 * P;
+  else if (k === 'wave') explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 70 * P, radius: 6, noSelf: true });
+  else if (k === 'bomb') spawnProj(e, 3, [e.x + d[0] * 0.6, e.y + EYE + d[1] * 0.6 - 0.1, e.z + d[2] * 0.6], d, { ...WEAPONS[3], dmg: 150 * P, radius: 8, speed: 28, fuse: 1.6, crit: 0, leech: 0 });
+  cast({ t: 'abil', id: e.id, k, ms: k === 'frenzy' ? 5000 * P : k === 'bubble' ? 2000 * P : 0 });
+}
 
 function doPickups(now) {
   for (let i = 0; i < G.pickups.length; i++) {
@@ -451,10 +599,17 @@ function doPickups(now) {
       if (!e.alive) continue;
       const dx = e.x - p.x, dz = e.z - p.z, dy = e.y + 0.9 - p.y;
       if (dx * dx + dz * dz > 1.7 || Math.abs(dy) > 1.8) continue;
-      if (p.k === 'g') {
+      if (p.k === 's') { // a permanent little bonus (rogue-like)
+        if (!e.rg) continue;
+        e.rg.stats[p.t]++; if (STATS[p.t].key === 'hp') e.hp += 6;
+        p.on = false;
+        cast({ t: 'pick', i, id: e.id, k: 's', s: p.t });
+        sendRg(e);
+      } else if (p.k === 'g') {
         if (e.inv & (1 << p.t)) continue;
         e.inv |= 1 << p.t; e.cur = p.t; p.on = false; p.at = now + (G.fx === 'bonus' ? 3000 : 6000);
         cast({ t: 'pick', i, id: e.id, k: 'g', w: p.t, inv: e.inv });
+        if (e.rg) e.rgDirty = true;
       } else {
         const ms = BOOSTS[p.t].dur * 1000;
         e.boosts[p.t] = now + ms; p.on = false; p.at = now + (G.fx === 'bonus' ? 8000 : 18000);
@@ -488,8 +643,13 @@ function tickRoom(now, dt) {
       if (e.bot) {
         try { updateBot(e, G, dt, now, live, botApi); } catch (err) { console.error('bot error', err); }
       }
+      if (e.rg) {
+        if (e.rg.augs.includes('regen') && now - e.hurtAt > 4000) { e.regenAcc += 4 * dt; if (e.regenAcc >= 1) { e.regenAcc -= 1; heal(e, 1); } } // Regrow
+        if (e.rgDirty && now - (e.rgAt || 0) > 400) { e.rgAt = now; sendRg(e); }
+      }
     }
     if (G.navDirty && now - G.navDirty > 1200) { G.nav = new NavGrid(G.world); G.navDirty = 0; } // bots learn about new holes in walls
+    if (G.rogue && G.scoreDirty && now - (G.scoreAt || 0) > 1000) { G.scoreDirty = false; G.scoreAt = now; cast(scores()); }
     if (G.mode === 'horde') updateHorde(G, dt, now, live, mobApi);
     else if (G.mobs.length) updateMobs(G, dt, now, live, mobApi);
     if (G.mode === 'boss' && now - (G.scoreAt || 0) > 2000) { G.scoreAt = now; cast(scores()); } // keep the monster-damage scoreboard fresh
@@ -514,6 +674,8 @@ function tickRoom(now, dt) {
   } else if (G.phase === 'vote') {
     if (now >= G.phaseUntil) finishVote();
   } else if (G.phase === 'results') {
+    if (now >= G.phaseUntil) { if (G.rogue) toShop(); else nextRound(); }
+  } else if (G.phase === 'shop') {
     if (now >= G.phaseUntil) nextRound();
   } else if (G.phase === 'final') {
     if (now >= G.phaseUntil) toLobby();
@@ -533,6 +695,7 @@ function applySettings(s) {
   const S = G.settings;
   if (typeof s.open === 'boolean') S.open = s.open;
   if (typeof s.monsters === 'boolean') S.monsters = s.monsters;
+  if (s.mode === 'classic' || s.mode === 'rogue') S.mode = s.mode;
   if (['off', 'some', 'all'].includes(s.horde)) S.horde = s.horde;
   if (s.map === 'random' || s.map === 'shuffle' || SAVED.some(m => m.id === s.map)) S.map = s.map;
   if (['small', 'medium', 'large', 'random'].includes(s.size)) S.size = s.size;
@@ -554,9 +717,11 @@ function joinRoom(ws, room) {
   if (!G.hostId) G.hostId = ent.id;
   send(ws, { t: 'welcome', id: ent.id, code: G.code, phase: G.phase, settings: G.settings, saved: SAVED, urls: lanUrls(), host: G.hostId });
   cast(roster());
+  if (G.phase === 'shop') { rollOffers(ent); send(ws, { t: 'shop', ms: Math.max(0, G.phaseUntil - Date.now()), next: G.round + 1, of: G.rounds, kind: roundKind(G.round + 1) }); sendRg(ent); }
   if (G.phase === 'playing') {
     resetForSpawn(ent); placeAtSpawn(ent);
     send(ws, roundMsg(ent));
+    if (ent.rg) sendRg(ent);
     cast(spawnMsg(ent), ent.id);
   }
   console.log(`${ent.name} joined room ${G.code} (${humans().length} player(s), ${rooms.size} room(s))`);
@@ -618,8 +783,9 @@ function onMessage(ws, m) {
       break;
     }
     case 'shot': {
-      const W = WEAPONS[m.w];
+      const W = WEAPONS[m.w] && e.rg ? gunFor(m.w, e.rg, now < e.frenzyUntil + 300) : WEAPONS[m.w];
       if (!e.alive || G.phase !== 'playing' || now < G.warmUntil || !W || W.kind !== 'hit' || !(e.inv & (1 << m.w))) return;
+      const hunter = e.rg && e.rg.augs.includes('hunter') ? 1.4 : 1;
       if (now - e.lastFire < W.cd * 700) { // too soon for a new trigger pull: only the rest of a burst may pass
         if (!W.burst || e.burstW !== m.w || e.burstN >= W.burst) return;
         e.burstN++;
@@ -627,7 +793,7 @@ function onMessage(ws, m) {
       if (vec3(m.o) && Array.isArray(m.e)) cast({ t: 'shot', id: e.id, w: m.w, o: m.o.slice(0, 3), e: m.e.slice(0, 12).filter(vec3) }, e.id);
       if (Array.isArray(m.h)) for (const h of m.h.slice(0, 8)) {
         if (!Array.isArray(h) || !num(h[1])) continue;
-        const target = G.ents.get(h[0]), dm = Math.min(h[1], W.dmg * W.pellets * 1.6);
+        const target = G.ents.get(h[0]), dm = Math.min(h[1], W.dmg * W.pellets * 1.6 * (W.crit ? 2 : 1) * (target ? 1 : hunter)); // the most this gun could honestly do
         if (target) { if (target !== e) damage(target, e.id, dm, m.w); continue; }
         const mob = G.mobs.find(o => o.id === h[0]);
         if (mob) hurtMob(G, mob, e.id, dm, m.w, mobApi);
@@ -635,13 +801,13 @@ function onMessage(ws, m) {
       break;
     }
     case 'fire': {
-      const W = WEAPONS[m.w];
+      const W = WEAPONS[m.w] && e.rg ? gunFor(m.w, e.rg, now < e.frenzyUntil + 300) : WEAPONS[m.w];
       if (!e.alive || G.phase !== 'playing' || now < G.warmUntil || !W || W.kind !== 'proj' || !(e.inv & (1 << m.w))) return;
       if (now - e.lastFire < W.cd * 700 || !vec3(m.o) || !vec3(m.d)) return;
       const l = Math.hypot(m.d[0], m.d[1], m.d[2]);
       if (l < 0.5) return;
       e.lastFire = now;
-      spawnProj(e, m.w, m.o, [m.d[0] / l, m.d[1] / l, m.d[2] / l]);
+      spawnProj(e, m.w, m.o, [m.d[0] / l, m.d[1] / l, m.d[2] / l], e.rg ? W : null);
       break;
     }
     case 'vote': {
@@ -657,6 +823,25 @@ function onMessage(ws, m) {
       const need = Math.floor(humans().length / 2) + 1;
       cast({ t: 'skipv', n: G.skips.size, need });
       if (G.skips.size >= need) { G.bossRes = 'skip'; endRound(); }
+      break;
+    }
+    case 'abil': { // rogue-like: use the ability on Q (0) or E (1)
+      if (!e.rg || !e.alive || G.phase !== 'playing' || now < G.warmUntil || (m.s !== 0 && m.s !== 1)) return;
+      let d = vec3(m.d) ? m.d : [0, 0, -1];
+      const l = Math.hypot(d[0], d[1], d[2]);
+      d = l > 0.5 ? [d[0] / l, d[1] / l, d[2] / l] : [0, 0, -1];
+      useAbility(e, m.s, d, now);
+      break;
+    }
+    case 'buy': case 'reroll': case 'ready': { // rogue-like shop
+      if (!e.rg || G.phase !== 'shop') return;
+      if (m.t === 'buy') { if (buy(e, m.i, m.to)) cast(scores()); }
+      else if (m.t === 'reroll') { if (e.rg.gold >= RG.price.reroll) { e.rg.gold -= RG.price.reroll; rollOffers(e); } }
+      else {
+        e.ready = true;
+        if (humans().every(h => h.ready)) G.phaseUntil = Math.min(G.phaseUntil, now + 1500); // everyone is done shopping: start early
+      }
+      sendRg(e);
       break;
     }
     case 'set': {

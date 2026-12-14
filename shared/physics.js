@@ -184,7 +184,8 @@ function wallNormal(w, p, inp) {
 // p: { x, y, z (feet), vx, vy, vz, onGround, grapple: null | {x,y,z}, grappleT }
 //    stepPlayer also keeps: duck (crouched), sliding, h (current height), wallT (seconds until the next wall jump),
 //    wallN / wallK (the last wall kicked off)
-// inp: { wx, wz (wish direction, length <= 1), jump, speed, jumpMul, grav, hang, crouch, jumpPress (jump was just pressed) }
+// inp: { wx, wz (wish direction, length <= 1), jump, speed, jumpMul, grav, hang, crouch, jumpPress (jump was just pressed),
+//        airJumps (extra jumps allowed in mid-air), airOk (false = this press may not be an air hop) }
 export function stepPlayer(w, p, inp, dt) {
   const maxSp = RUN * (inp.speed || 1);
   // crouching makes you shorter; you only stand back up when there is room for your head
@@ -193,7 +194,7 @@ export function stepPlayer(w, p, inp, dt) {
   if (!p.duck) p.sliding = false;
   p.h = p.duck ? DUCK_H : PH;
   if (p.wallT > 0) p.wallT -= dt;
-  if (p.onGround || p.grapple) p.wallK = 0; // touching the ground or grappling lets you use any wall again
+  if (p.onGround || p.grapple) { p.wallK = 0; p.airLeft = inp.airJumps || 0; } // touching the ground or grappling lets you use any wall again (and refills air hops)
   if (p.grapple) {
     const g = p.grapple, dx = g.x - p.x, dy = g.y - (p.y + 1.1), dz = g.z - p.z, d = Math.hypot(dx, dy, dz);
     p.grappleT += dt;
@@ -236,7 +237,7 @@ export function stepPlayer(w, p, inp, dt) {
           if (inp.wx * n[0] + inp.wz * n[1] >= 0) { p.vx += inp.wx * 2; p.vz += inp.wz * 2; } // steer the kick a little
           p.vy = WALL_UP * (inp.jumpMul || 1);
           p.wallT = WALL_CD; p.wallN = n; p.wallK = -n[0] - n[1] * 2;
-        }
+        } else if (p.airLeft > 0 && inp.airOk !== false) { p.airLeft--; p.vy = JUMP * (inp.jumpMul || 1); p.airHop = (p.airHop || 0) + 1; } // Air Hop (rogue-like augment)
       }
       const cur = Math.hypot(p.vx, p.vz), lim = Math.max(cur, maxSp);
       let nvx = p.vx + inp.wx * AIR * dt, nvz = p.vz + inp.wz * AIR * dt;

@@ -68,6 +68,33 @@ tall glowing beams. Rockets and grenades blow holes in walls, cars, stairs and o
 the map. Bonked Goobers go flying as ragdolls.
 Boosts: 👟 Zoomies (run fast), 🦘 Mega Jump, 🎈 Moon Mode (low gravity) - 10 seconds each.
 
+## Rogue-like mode
+
+Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own rules:
+
+- **Round plan:** odd rounds are Goober vs Goober, even rounds are everyone vs the gremlin horde, and round 7 is a
+  free-for-all with a giant stomping about.
+- **Score wins**, not bonks. Bonking a Goober is 100 score, a gremlin 10 to 50, and hurting a giant gives score as you go
+  (plus 400 for the last hit). Most score after round 7 is the Grand Goober.
+- **Gold** comes from the same things (a Goober 50, a gremlin 5 to 25) plus 60 for everyone after each round.
+- **You start with only the Pew Pew** and keep every gun you find or buy, through bonks and rounds.
+- **The shop** opens for 30 seconds before every round (press "I am ready" to skip the wait when everyone is done).
+  It offers six things, different for each Goober, and new offers cost 25 gold:
+  - **Guns** (90 gold).
+  - **Gun modifiers** (110): go on one gun, two per gun. Rapid Fire, Heavy Rounds, Lucky Shots, Leech, Big Bang, Steady Aim.
+  - **Abilities** (140): two slots, **Q** and **E**. Zoom Dash, Blink, Mega Leap, Snack Break, Bubble, Bonk Wave, Frenzy, Big Bomb.
+    Buying one for a full slot replaces what was there.
+  - **Ability modifiers** (90): go on one ability, two per ability. Quick, Mighty, Soothing.
+  - **Augments** (160): change your Goober. Thick Skin, Zoomy Legs, Regrow, Spiky, Gold Magnet, Glass Cannon, Vampire,
+    Second Wind, Air Hop, Parting Gift, Fidgety, Gremlin Hunter.
+- **Little permanent bonuses** (glowing icons on the map): +6 max health, +2% speed, +3% damage, +3% fire speed, +3% jump.
+- **Your build** is shown next to the shop, and under the scores when you hold **Tab** in a round. The corner of the
+  screen shows your gold, score and the two ability keys with their cooldowns.
+- **Keys change a little:** Q and E are abilities, so crouch is **C** only and grapple is **right click** or **Shift**.
+- Bots shop too (guns, gun modifiers and augments; they do not use abilities).
+
+All the numbers live in `shared/rogue.js`.
+
 ## Horde rounds
 
 Turn on **Horde rounds** in the lobby (every other round, or every round). Everyone - bots too - is on one
