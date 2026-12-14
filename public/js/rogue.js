@@ -27,12 +27,12 @@ export function buildHtml(rg) {
   }).join('');
   const augs = chips(b.augs, AUGMENTS) || '<span class="none">none yet</span>';
   const found = STATS.map((S, i) => b.stats[i] && S.key !== 'reroll' ? `<span class="chip">${S.icon} ×${b.stats[i]}</span>` : '').join('') || '<span class="none">none yet - look for glowing icons on the map</span>';
-  const C = b.cls && CLASSES[b.cls], C2 = b.cls2 && CLASSES[b.cls2];
+  const C = b.cls && CLASSES[b.cls], extra = (b.xcls || []).map(k => CLASSES[k]).filter(Boolean);
   const cls = C ? `<div class="brow"><b>${C.icon} ${esc(C.name)}${b.clsUp ? ' ⬆️ powered up' : ''}</b><small>${esc(b.clsUp ? CLASS_UP[b.cls] : C.desc)}</small></div>` +
-    (C2 ? `<div class="brow"><b>${C2.icon} ${esc(C2.name)} <span class="none">(second class)</span></b><small>${esc(C2.desc)}</small></div>` : '') : `<span class="none">you choose a class before round ${RG.classRound}</span>`;
+    extra.map(X => `<div class="brow"><b>${X.icon} ${esc(X.name)} <span class="none">(extra class)</span></b><small>${esc(X.desc)}</small></div>`).join('') : `<span class="none">you choose a class before round ${RG.classRound}</span>`;
   const pows = stacks(b.pows).map(([k, n]) => `<div class="brow"><b>${POWERS[k].icon} ${esc(POWERS[k].name)}${n > 1 ? ' ×' + n : ''}</b><small>${esc(POWERS[k].desc)}${n > 1 ? ' · each extra copy: ' + esc(POWERS[k].per) : ''}</small></div>`).join('') || '<span class="none">none yet</span>';
   return `<div class="bstats"><span>❤️ ${st.maxHp}</span><span>👟 ${pct(st.speed)}</span><span>💪 ${pct(st.dmg)}</span><span>⚡ ${pct(st.rate)}</span><span>🦘 ${pct(st.jump)}</span></div>
-    <h4>Class</h4>${cls}<h4>Powers</h4>${pows}<h4>Guns</h4>${guns}<h4>Abilities</h4>${abil}<h4>Augments</h4><div class="chips">${augs}</div><h4>Found on the map</h4><div class="chips">${found}</div>`;
+    <h4>Class</h4>${cls}<h4>Powers</h4>${pows}<h4>Guns</h4>${guns}<h4>Abilities</h4>${abil}<h4>Augments</h4><div class="chips">${augs}</div><h4>B-O-N-K letters</h4><div class="chips">${b.bonk ? '<span class="chip">✅ Spelled! Bonus class choice earned</span>' : [...'BONK'].map((ch, i) => `<span class="chip" style="opacity:${b.letters & (1 << i) ? 1 : 0.3}">${ch}</span>`).join('') + ' <span class="none">find all four for a bonus class choice</span>'}</div><h4>Found on the map</h4><div class="chips">${found}</div>`;
 }
 
 let pick = null; // an offer waiting for "where does it go?": { src: 'draft' | 'shop', i, c }
@@ -69,11 +69,11 @@ export function renderShop(S) {
   own = b;
   // class pick: a one-time choice in the shop before round 3
   show('shopClassBox', !!rg.need || !!rg.need2);
-  $('shopClassTitle').textContent = rg.need2 ? '🎓 Round 6 choice: power up your class, OR add a second class (for keeps)' : '🎓 Choose your class! (it is for keeps)';
+  $('shopClassTitle').textContent = rg.need2 ? `🎓 Class choice${b.pend > 1 ? ' (' + b.pend + ' waiting)' : ''}: ${b.clsUp ? 'add another class' : 'power up your class, OR add another class'} (for keeps)` : '🎓 Choose your class! (it is for keeps)';
   if (rg.need2 && b.cls) { // power up the class you have, or take a second one at normal strength
     const C = CLASSES[b.cls];
-    $('shopClass').innerHTML = `<div class="offer cls up" data-cls="up" data-two="1"><span>${C.icon}⬆️</span><b>Power up ${esc(C.name)}</b><small>${esc(CLASS_UP[b.cls])}</small></div>` +
-      Object.entries(CLASSES).filter(([k]) => k !== b.cls).map(([k, X]) => `<div class="offer cls" data-cls="${k}" data-two="1"><span>${X.icon}</span><b>+ ${esc(X.name)}</b><small>${esc(X.desc)}</small></div>`).join('');
+    $('shopClass').innerHTML = (b.clsUp ? '' : `<div class="offer cls up" data-cls="up" data-two="1"><span>${C.icon}⬆️</span><b>Power up ${esc(C.name)}</b><small>${esc(CLASS_UP[b.cls])}</small></div>`) + // a class can only be powered up once
+      Object.entries(CLASSES).filter(([k]) => k !== b.cls && !(b.xcls || []).includes(k)).map(([k, X]) => `<div class="offer cls" data-cls="${k}" data-two="1"><span>${X.icon}</span><b>+ ${esc(X.name)}</b><small>${esc(X.desc)}</small></div>`).join('');
   } else if (rg.need) $('shopClass').innerHTML = Object.entries(CLASSES).map(([k, C]) => `<div class="offer cls" data-cls="${k}"><span>${C.icon}</span><b>${esc(C.name)}</b><small>${esc(C.desc)}</small></div>`).join('');
   $('shopTitle').textContent = `Round ${n.next || '?'} of ${n.of || RG.rounds}: ${KIND_NAME[n.kind] || ''}`;
   // the free pick: one of three
@@ -106,8 +106,9 @@ export function renderShop(S) {
 // The in-round corner HUD: gold, score and the two ability keys.
 export function hudBuild(S) {
   const rg = S.rg; if (!rg) return;
-  $('rgGold').textContent = `🎲 ${rg.b.rerolls}  🪙 ${rg.b.gold}`; $('rgScore').textContent = `⭐ ${rg.b.score}`;
-  $('rgPows').innerHTML = (rg.b.cls ? `<span title="${esc(CLASSES[rg.b.cls].name)}">${CLASSES[rg.b.cls].icon}${rg.b.clsUp ? '<b>⬆</b>' : ''}</span>` : '') + (rg.b.cls2 ? `<span>${CLASSES[rg.b.cls2].icon}</span>` : '') + stacks(rg.b.pows).map(([k, n]) => `<span>${POWERS[k].icon}${n > 1 ? '<b>' + n + '</b>' : ''}</span>`).join('');
+  $('rgGold').textContent = `🎲 ${rg.b.rerolls}  🪙 ${rg.b.gold}`;
+  $('rgBonk').innerHTML = rg.b.bonk ? '<b class="on">BONK ✓</b>' : [...'BONK'].map((ch, i) => `<b class="${rg.b.letters & (1 << i) ? 'on' : ''}">${ch}</b>`).join(''); $('rgScore').textContent = `⭐ ${rg.b.score}`;
+  $('rgPows').innerHTML = (rg.b.cls ? `<span title="${esc(CLASSES[rg.b.cls].name)}">${CLASSES[rg.b.cls].icon}${rg.b.clsUp ? '<b>⬆</b>' : ''}</span>` : '') + (rg.b.xcls || []).map(k => `<span>${CLASSES[k].icon}</span>`).join('') + stacks(rg.b.pows).map(([k, n]) => `<span>${POWERS[k].icon}${n > 1 ? '<b>' + n + '</b>' : ''}</span>`).join('');
   for (const s of [0, 1]) {
     const k = rg.b.abil[s], el = $('ab' + s);
     el.classList.toggle('empty', !k);

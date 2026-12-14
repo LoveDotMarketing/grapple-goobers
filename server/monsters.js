@@ -2,7 +2,21 @@
 // A giant stomps along the streets towards the nearest player and zaps with laser eyes.
 // Minis scurry around the ground after players and give little zaps.
 import { PLOT, ROAD } from '../shared/mapgen.js';
-import { MONSTERS, MINI_SCALE, SIZES } from '../shared/constants.js';
+import { MONSTERS, MINI_SCALE, SIZES, GREM_AFFIX, affixBit, affixList } from '../shared/constants.js';
+
+const A = Object.fromEntries(GREM_AFFIX.map(a => [a.key, affixBit(a.key)]));
+// What an elite's (or a giant's) attack does on top of its damage: Burning sets its victim on fire, Frosty chills it.
+// m = the attacker (or its spit blob); needs aff, dmgK and id (or by).
+export function touch(G, m, e, now, api) {
+  if (m.aff & A.burning) { e.burnUntil = now + 3000; e.burnDps = 6 * (m.dmgK || 1); e.burnBy = m.by || m.id; e.burnAcc = e.burnAcc || 0; api.cast({ t: 'status', id: e.id, k: 'burn', ms: 3000 }); }
+  if (m.aff & A.frosty) { e.chillUntil = now + 2500; api.cast({ t: 'status', id: e.id, k: 'chill', ms: 2500 }); }
+}
+// n different random things from the gremlins' item pool, as a bit mask
+export function rollAffixes(n) {
+  let mask = 0;
+  for (let k = 0; k < 30 && n > 0; k++) { const bit = 1 << Math.floor(Math.random() * GREM_AFFIX.length); if (!(mask & bit)) { mask |= bit; n--; } }
+  return mask;
+}
 import { SKILLS } from './bots.js';
 
 // laser settings: how far it reaches, warm-up, burn time and rest (ms), and damage per second at full difficulty
@@ -62,7 +76,15 @@ export function spawnBoss(G, notKinds = []) {
   }
   m.x = roadC(G, m.ni); m.z = roadC(G, m.nj); m.y = G.world.groundH(m.x, m.z);
   m.yaw = m.wantYaw = Math.atan2(m.x, m.z); // face the middle of the map
-  m.hp = m.maxHp = bossHp(G);
+  // Giants grow with the horde's wave number: more health and a little more speed every wave, and from wave 2 they
+  // carry things from the gremlins' item pool (one from wave 2, two from wave 5, three from wave 8).
+  const wave = G.waveNo || 0;
+  m.aff = rollAffixes(wave >= 8 ? 3 : wave >= 5 ? 2 : wave >= 2 ? 1 : 0);
+  m.dmgK = m.aff & A.vicious ? 1.5 : 1; m.armor = m.aff & A.armored ? 0.65 : 1;
+  m.spd *= (1 + Math.min(0.3, 0.02 * wave)) * (m.aff & A.swift ? 1.35 : 1);
+  m.hp = m.maxHp = Math.round(bossHp(G) * (1 + 0.06 * wave) * (m.aff & A.tough ? 1.5 : 1));
+  if (m.aff) m.name = affixList(m.aff).map(a => a.name).join(' ') + ' ' + m.name;
+  m.hurtAt = 0; m.regenAcc = 0; m.shockAt = 0;
   G.mobs.push(m);
   return m;
 }
@@ -91,7 +113,8 @@ export function hurtMob(G, m, byId, amt, w, api) {
   if (!m.alive || G.phase !== 'playing') return;
   // each gun has a job: rockets and grenades hurt giants more, the shotgun shreds minis
   const horde = m.horde !== undefined;
-  if (horde) { amt *= m.armor || 1; m.hurtAt = Date.now(); } // gremlins take plain damage (Armoured elites take half) else if (!m.mini && (w === 2 || w === 3)) amt *= 1.5; else if (m.mini && w === 1) amt *= 2;
+  amt *= m.armor || 1; m.hurtAt = Date.now(); // Armoured elites (and giants) take less
+  if (horde) { /* gremlins take plain damage */ } else if (!m.mini && (w === 2 || w === 3)) amt *= 1.5; else if (m.mini && w === 1) amt *= 2;
   const by = G.ents.get(byId);
   if (by && w >= 0 && api.preHit) amt = api.preHit(by, m, amt); // rogue-like powers that ride on gun hits
   if (!m.alive) return;
@@ -109,7 +132,12 @@ export function hurtMob(G, m, byId, amt, w, api) {
   else if (m.mini) {
     m.respawnAt = Date.now() + MINI_RESPAWN;
     if (by) { by.kills++; by.total++; api.cast(api.scores()); } // a mini counts as a bonk
-  } else api.onBossDead(m, by);
+  } else {
+    // a giant with Splitting leaves mini monsters behind; one with Volatile goes off like a bomb
+    if (m.aff & A.splitter) for (let i = 0; i < 3; i++) { const k = makeMob(G, m.kind, true); k.x = m.x + (i - 1) * 2.5; k.z = m.z + (i % 2 ? 2 : -2); k.y = G.world.groundH(k.x, k.z); k.hp = k.maxHp = MINI_HP; k.nextLaser = Date.now() + 2500; G.mobs.push(k); }
+    if ((m.aff & A.volatile) && api.explode) api.explode({ id: 0, by: m.id, w: 3, x: m.x, y: m.y + m.h * 0.4, z: m.z, dmg: 90, radius: 11 });
+    api.onBossDead(m, by);
+  }
 }
 
 // laser eyes: pick someone in range and in view, warm up (so they can run for cover), then burn
@@ -139,8 +167,8 @@ function laserStep(G, m, dt, now, live, api, P) {
     if (now - m.laserAt >= P.charge) { m.laser = 2; m.laserAt = now; }
   } else {
     if (see(e)) {
-      m.acc += P.dps * skillOf(G).dmg * dt;
-      if (m.acc >= 4) { api.damage(e, m.id, m.acc, -1); m.acc = 0; }
+      m.acc += P.dps * skillOf(G).dmg * (m.dmgK || 1) * dt;
+      if (m.acc >= 4) { api.damage(e, m.id, m.acc, -1); m.acc = 0; if (m.aff && e.alive) touch(G, m, e, now, api); }
     }
     if (now - m.laserAt >= P.fire) { m.laser = 0; m.tgt = null; m.nextLaser = now + P.cool; }
   }
@@ -194,11 +222,15 @@ export function updateMobs(G, dt, now, live, api) {
       continue;
     }
     if (m.mini) { if (live) miniMove(G, m, dt, now); laserStep(G, m, dt, now, live, api, MINI_LASER); }
-    else { if (live) bossMove(G, m, dt, now); laserStep(G, m, dt, now, live, api, BOSS_LASER); }
+    else {
+      if (live) bossMove(G, m, dt, now); laserStep(G, m, dt, now, live, api, BOSS_LASER);
+      if ((m.aff & A.regen) && m.hp < m.maxHp && now - (m.hurtAt || 0) > 4000) { m.regenAcc += m.maxHp * 0.012 * dt; if (m.regenAcc >= 1) { const n = Math.floor(m.regenAcc); m.regenAcc -= n; m.hp = Math.min(m.maxHp, m.hp + n); } }
+      if ((m.aff & A.shocking) && live && now >= m.shockAt) { m.shockAt = now + 500; for (const e of G.ents.values()) if (e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.z - m.z) < m.r + 5 && e.y - m.y < m.h + 2) api.damage(e, m.id, 5 * skillOf(G).dmg, -7); }
+    }
     m.yaw = turnTo(m.yaw, m.wantYaw, (m.mini ? 6 : 1.6) * dt);
   }
 }
 
 const r2 = v => Math.round(v * 100) / 100;
 // one line per living monster for the 20-times-a-second update sent to players
-export const mobSnap = G => G.mobs.filter(m => m.alive).map(m => [m.id, m.kind, m.mini ? 1 : 0, r2(m.x), r2(m.y), r2(m.z), r2(m.yaw), m.hp, m.maxHp, m.laser, m.tgt ? m.tgt.id : 0]);
+export const mobSnap = G => G.mobs.filter(m => m.alive).map(m => [m.id, m.kind, m.mini ? 1 : 0, r2(m.x), r2(m.y), r2(m.z), r2(m.yaw), m.hp, m.maxHp, m.laser, m.tgt ? m.tgt.id : 0, m.aff || 0]);

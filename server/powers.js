@@ -55,7 +55,7 @@ export function gunMul(e) {
 }
 export const soulCap = e => (8 + 4 * Math.max(0, lvl(e, 'soul') - 1)) * lv(e.rg, 'reaper', 1, 2, 3);
 // what everyone else needs to know to draw this Goober's powers
-export const showOf = e => e.rg ? [e.id, lvl(e, 'orbit'), lvl(e, 'static') ? r1(3 + lvl(e, 'static')) : 0, lvl(e, 'soul') ? (e.souls || 0) : 0, (e.rg.cls || '') + (e.rg.clsUp ? '+' : '') + (e.rg.cls2 ? ',' + e.rg.cls2 : '')] : [e.id, 0, 0, 0, ''];
+export const showOf = e => e.rg ? [e.id, lvl(e, 'orbit'), lvl(e, 'static') ? r1(3 + lvl(e, 'static')) : 0, lvl(e, 'soul') ? (e.souls || 0) : 0, [(e.rg.cls || '') + (e.rg.clsUp ? '+' : ''), ...(e.rg.xcls || [])].filter(Boolean).join(',')] : [e.id, 0, 0, 0, ''];
 export const showMsg = G => ({ t: 'show', l: [...G.ents.values()].map(showOf) });
 
 // e hit t with a gun for amt. Returns extra damage to add to this hit (Lucky Seven).

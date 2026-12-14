@@ -79,7 +79,7 @@ const S = {
   // monster rounds: mode is 'pvp' or 'boss', fx is this round's twist ('bonus' or 'minis')
   dip: 0, mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), spits: new Map(),
   // rogue-like: rg = my build as the server sent it, st = my numbers worked out from it
-  rogue: false, ffa: false, kind: '', rg: null, show: new Map(), status: new Map(), patches: [], chillUntil: 0, st: bodyStats(null), shopEnd: 0, shopNext: null, wishX: 0, wishZ: 0, skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
+  rogue: false, ffa: false, kind: '', rg: null, show: new Map(), status: new Map(), patches: [], portals: [], chillUntil: 0, st: bodyStats(null), shopEnd: 0, shopNext: null, wishX: 0, wishZ: 0, skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
 };
 const me = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false, grapple: null, grappleT: 0, yaw: 0, pitch: 0,
@@ -258,10 +258,12 @@ function syncMobs(list) {
     if (!o) {
       const mini = !!a[2], M = MONSTERS[a[1]] || MONSTERS[0], k = mini ? MINI_SCALE : 1, g = buildMonster(a[1], mini);
       o = { isMob: true, id: a[0], kind: a[1], mini, g, ud: g.userData, x: a[3], y: a[4], z: a[5], yaw: a[6], r: Math.max(0.55, M.r * k), h: M.h * k,
-        phase: 0, flash: 0, laser: 0, tgt: 0, hp: a[7], maxHp: a[8], name: M.name, icon: M.icon, beams: [makeBeam(), makeBeam()] };
+        phase: 0, flash: 0, laser: 0, tgt: 0, hp: a[7], maxHp: a[8], name: M.name, icon: M.icon, beams: [makeBeam(), makeBeam()], afx: affixList(a[11] || 0) };
+      if (o.afx.length) o.name = o.afx.map(x => x.name).join(' ') + ' ' + M.name; // giants pick up gremlin items on later waves
+      if (!mini && S.mode === 'boss' && S.giants <= 1) $('bossName').textContent = `${M.icon} ${o.name}`;
       scene.add(g, o.beams[0], o.beams[1]);
       S.mobs.set(o.id, o);
-      S.mobNames.set(o.id, mini ? `a mini ${M.name}` : M.name);
+      S.mobNames.set(o.id, mini ? `a mini ${M.name}` : o.name);
     }
     o.tx = a[3]; o.ty = a[4]; o.tz = a[5]; o.tyaw = a[6]; o.hp = a[7]; o.maxHp = a[8];
     if (a[9] !== o.laser) {
@@ -323,7 +325,10 @@ function updateHorde(dt, t) {
 const ORB_GEO = new THREE.SphereGeometry(0.24, 12, 10), ORB_MAT = new THREE.MeshBasicMaterial({ color: 0x9bf6ff });
 const ORB_RIM = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), new THREE.MeshBasicMaterial({ color: 0x2b1b4b, side: THREE.BackSide }));
 const AURA_GEO = new THREE.TorusGeometry(1, 0.035, 6, 48).rotateX(Math.PI / 2);
-const orbPool = [], auraPool = [];
+const orbPool = [], auraPool = [], portalPool = [];
+const PORTAL_GEO = new THREE.CylinderGeometry(0.55, 0.9, 12, 12, 1, true).translate(0, 6, 0);
+const PORTAL_MAT = new THREE.MeshBasicMaterial({ color: 0x9d4edd, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+const PORTAL_RING = new THREE.MeshBasicMaterial({ color: 0xff5fa2, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
 function updatePowerFx(dt, t, now) {
   let oi = 0, ai = 0;
   if (S.phase === 'playing') { // (fire and frost also come from elite gremlins in classic horde rounds)
@@ -356,6 +361,19 @@ function updatePowerFx(dt, t, now) {
       if (Math.random() < dt * 9) fx.spark(p.x + (Math.random() - 0.5) * 1.4, p.y + 0.1, p.z + (Math.random() - 0.5) * 1.4, 0, 2.4, 0, 0.5, 0.16, -3, Math.random() < 0.6 ? 0xff5a3c : 0xffd23f);
     }
   }
+  // spawn portals: a dark swirling column with a ring on the ground, so you can see where gremlins are about to come from
+  let pi = 0;
+  for (let i = S.portals.length - 1; i >= 0; i--) {
+    const q = S.portals[i];
+    if (q.until < now || S.phase !== 'playing') { if (S.phase === 'playing') fx.burst(q.x, q.y + 0.8, q.z, q.big ? 40 : 12, [0x9d4edd, 0xff5fa2, 0x2b1b4b], q.big ? 9 : 5, 0.6, q.big ? 0.16 : 0.1); S.portals.splice(i, 1); continue; }
+    let m = portalPool[pi]; if (!m) { m = portalPool[pi] = new THREE.Group(); const col = new THREE.Mesh(PORTAL_GEO, PORTAL_MAT), ring = new THREE.Mesh(AURA_GEO, PORTAL_RING); m.add(col, ring); m.userData = { col, ring }; scene.add(m); }
+    const k = (now - q.at) / (q.until - q.at), s = q.big ? 2.4 : 1;
+    m.position.set(q.x, q.y + 0.05, q.z); m.visible = true; pi++;
+    m.userData.col.scale.set(s * (0.5 + k * 0.6), 0.4 + k * 0.8, s * (0.5 + k * 0.6)); m.userData.col.rotation.y = t * 6;
+    m.userData.ring.scale.setScalar(s * (1.6 - k * 0.9)); m.userData.ring.position.y = 0.08;
+    if (Math.random() < dt * 30) { const a = Math.random() * 6.28, r = s * 1.1; fx.spark(q.x + Math.cos(a) * r, q.y + 0.1, q.z + Math.sin(a) * r, -Math.cos(a) * 1.5, 3.5, -Math.sin(a) * 1.5, 0.5, 0.11, -2, Math.random() < 0.5 ? 0xc65bff : 0xff5fa2); }
+  }
+  for (; pi < portalPool.length; pi++) portalPool[pi].visible = false;
   for (; oi < orbPool.length; oi++) orbPool[oi].visible = false;
   for (; ai < auraPool.length; ai++) auraPool[ai].visible = false;
 }
@@ -385,6 +403,7 @@ function updateMobs(dt, t) {
       if (v > 0.03) { sfx.stomp(v); if (me.alive) S.shake = Math.min(1, S.shake + v * 0.55); }
     }
     o.flash = Math.max(0, o.flash - dt * 6);
+    if (o.afx && o.afx.length && Math.random() < dt * 30) { const x = o.afx[Math.floor(Math.random() * o.afx.length)], a = Math.random() * 6.28, rr = o.r * (0.9 + Math.random() * 0.5); fx.spark(o.x + Math.cos(a) * rr, o.y + Math.random() * o.h, o.z + Math.sin(a) * rr, 0, 2.5, 0, 0.9, 0.3, -1.5, x.color); }
     o.g.visible = true;
     o.g.position.set(o.x, o.y, o.z); o.g.rotation.y = o.yaw;
     o.g.scale.setScalar(o.ud.scale * (1 + o.flash * 0.05));
@@ -434,7 +453,7 @@ function startRound(m) {
   S.rogue = !!m.rg; S.ffa = !!m.ffa; S.kind = m.kind || '';
   if (!S.rogue) { S.rg = null; S.st = bodyStats(null); }
   UI.setMaxHp(S.st.maxHp); UI.show('rgHud', S.rogue); if (S.rogue) RUI.hudBuild(S);
-  me.abilAt = [0, 0]; me.frenzyUntil = 0; S.status.clear(); S.patches.length = 0; S.chillUntil = 0;
+  me.abilAt = [0, 0]; me.frenzyUntil = 0; S.status.clear(); S.patches.length = 0; S.portals.length = 0; S.chillUntil = 0;
   loadMap(m.map);
   for (const p of S.pickups) { scene.remove(p.g); p.dispose(); }
   S.pickups = m.pickups.map(a => { const p = makePickup({ k: a[0], t: a[1], x: a[2], y: a[3], z: a[4], on: !!a[5] }); scene.add(p.g); return p; });
@@ -626,6 +645,10 @@ const H = {
     if (m.id === S.id) { if (m.k === 'chill') { S.chillUntil = st.chill; UI.announce('', '❄️ Brain freeze! You are slowed', 1200); } else UI.announce('', '🔥 You are on fire!', 1200); }
   },
   patch(m) { if (S.patches.length < 160) S.patches.push({ x: m.x, y: m.y, z: m.z, until: performance.now() + m.ms }); },
+  portal(m) { // a gremlin is about to step out here
+    if (S.portals.length < 80) S.portals.push({ x: m.x, y: m.y, z: m.z, at: performance.now(), until: performance.now() + m.ms, big: m.big });
+    const v = volAt(m.x, m.y, m.z); if (v > 0.08) sfx.portal(v * (m.big ? 1 : 0.5));
+  },
   hboom(m) { // a boomer gremlin went off
     fx.boom(m.x, m.y, m.z, m.r * 0.85, 0xff5a3c);
     sfx.boom(Math.max(0.08, volAt(m.x, m.y, m.z)));
@@ -722,6 +745,13 @@ const H = {
   pick(m) {
     const p = S.pickups[m.i];
     if (p) { p.setOn(false); fx.burst(p.p.x, p.p.y + 0.7, p.p.z, 10, [0xffffff, 0xffe066], 3, 0.5, 0.1, 3); }
+    if (m.k === 'l' && m.id) { // somebody grabbed a B-O-N-K letter
+      if (m.id !== S.id) { UI.addFeed(`<b>${esc(nameOf(m.id))}</b> grabbed the letter ${'BONK'[m.l]}${m.done ? ' and spelled B-O-N-K!' : ''}`); return; }
+      sfx.boost();
+      if (m.done) { sfx.win(); UI.announce('B-O-N-K!', m.now ? 'Your class just got its bonus!' : '🎓 You earned a bonus class choice. It is waiting in the next shop', 4200); fx.burst(me.x, me.y + 1, me.z, 90, CONFETTI, 12, 1.6, 0.14); }
+      else UI.announce('', m.had ? `You already had ${'BONK'[m.l]}: 🪙 +${RG.letterGold} gold instead` : `You got the letter ${'BONK'[m.l]}!`, 2000);
+      return;
+    }
     if (m.id !== S.id) return;
     if (m.k === 'g') {
       me.inv = m.inv; switchGun(m.w); UI.hudWeapons(me.inv, me.cur);
@@ -733,7 +763,12 @@ const H = {
       sfx.boost(); UI.announce('', `${BOOSTS[m.b].icon} ${BOOSTS[m.b].name}!`, 1700);
     }
   },
-  pon(m) { const p = S.pickups[m.i]; if (p) { p.setType(m.k); p.setOn(true); } },
+  pon(m) {
+    const p = S.pickups[m.i]; if (!p) return;
+    if (m.x !== undefined) { p.p.x = m.x; p.p.y = m.y; p.p.z = m.z; p.g.position.set(m.x, m.y, m.z); } // a B-O-N-K letter turns up somewhere new each time
+    p.setType(m.k); p.setOn(true);
+    if (p.p.k === 'l') { UI.announce('', `✨ The letter ${'BONK'[m.k]} has appeared! Look for the rainbow beam`, 2600); sfx.saved(); UI.addFeed(`✨ A golden <b>${'BONK'[m.k]}</b> has appeared somewhere high up`); }
+  },
   roundEnd(m) {
     if (!inGameView()) return;
     S.phase = 'vote'; S.inRound = false; S.canVote = m.canVote; S.voted = false; S.last = m.last;

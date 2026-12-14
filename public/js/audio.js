@@ -39,6 +39,7 @@ export const sfx = {
   boom(v = 1) { noise(0.8, 0.95 * v, 1400, 50); tone('sine', 95, 28, 0.55, 0.7 * v); },
   grapple() { tone('triangle', 280, 1300, 0.13, 0.3); noise(0.1, 0.12, 6000, 2000); },
   nope() { tone('square', 180, 120, 0.1, 0.12); },
+  portal(v = 1) { tone('sine', 90, 420, 0.9, 0.22 * v); noise(0.9, 0.12 * v, 300, 2200); },
   zap(v = 1) { noise(0.12, 0.35 * v, 7000, 2500); tone('sawtooth', 1800, 300, 0.1, 0.14 * v); },
   firework(v = 1) { tone('sine', 300, 1500, 0.16, 0.2 * v); noise(0.5, 0.6 * v, 3500, 300, 0.14); tone('square', 1400, 500, 0.3, 0.1 * v, 0.16); },
   abil(v = 1) { tone('triangle', 440, 1320, 0.18, 0.3 * v); tone('sine', 660, 1760, 0.22, 0.18 * v, 0.05); },

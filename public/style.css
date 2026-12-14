@@ -190,3 +190,5 @@ table.sc tr.win td:first-child::after { content: " 👑"; }
 #rgSoul { color: #e5b3ff; }
 
 #shopClass .offer.up { background: #fff3bf; outline: 3px solid #f59f00; }
+
+#rgBonk { display: flex; gap: 2px; font-size: 20px; } #rgBonk b { opacity: .3; color: #fff; } #rgBonk b.on { opacity: 1; color: #ffd23f; }

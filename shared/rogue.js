@@ -9,6 +9,7 @@ export const RG = {
   price: { gun: 90, wmod: 110, abil: 140, amod: 90, aug: 160, pow: 180, reroll: 25 },
   offers: 6, modsPerGun: 3, modsPerAbility: 3, // slots count DIFFERENT modifiers; getting the same one again stacks it
   cap: { rate: 4, crit: 1, leech: 0.6, speed: 2, cdMin: 0.25 }, // stacking stops here: fire speed x4, 100% lucky, 60% healing, run speed x2, cooldowns never below a quarter
+  letterEvery: 20000, letterFirst: 9000, letterLife: 45000, letterGold: 20, // B-O-N-K letters: how often one appears, how long it stays, gold for a letter you already have
   draft: 3, startRerolls: 1, roundRerolls: 1, // free pick: choose 1 of this many before every round; re-roll tokens you start with and get each round
   // score and gold for bonking things
   player: { score: 100, gold: 50 },
@@ -105,7 +106,7 @@ export const CLASS_UP = {
   reaper: 'Bonks heal 25, Soul Jar holds three times as much, 18% of gun damage healed',
 };
 // class level: 0 = not this class, 1 = has it (as first or second class), 2 = has it powered up
-export const cl = (b, k) => !b ? 0 : b.cls === k ? (b.clsUp ? 2 : 1) : b.cls2 === k ? 1 : 0;
+export const cl = (b, k) => !b ? 0 : b.cls === k ? (b.clsUp ? 2 : 1) : b.xcls && b.xcls.includes(k) ? 1 : 0;
 // the number that goes with that level
 export const lv = (b, k, none, one, two) => { const n = cl(b, k); return n === 2 ? two : n === 1 ? one : none; };
 export const powCount = (b, k) => { let n = 0; if (b && b.pows) for (const a of b.pows) if (a === k) n++; return n; };
@@ -123,7 +124,10 @@ export const STATS = [
   { key: 'reroll', name: '+1 re-roll', icon: '🎲', color: 0xc65bff, label: '+1 RE-ROLL' }, // not a stat: a token for new offers in the shop
 ];
 
-export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null, pows: [], cls: null, cls2: null, clsUp: false });
+export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null, pows: [], cls: null, xcls: [], clsUp: false, pend: 0, r6: false, letters: 0, bonk: false });
+// xcls = extra classes (at normal strength); clsUp = the first class is powered up (only ever once); pend = class choices waiting for the next shop;
+// letters = which of B-O-N-K this Goober has found (bits 1, 2, 4, 8); bonk = the B-O-N-K reward has been given (only ever once)
+export const BONK = 'BONK';
 // how many of augment k this Goober has (they stack)
 export const augCount = (b, k) => { let n = 0; if (b) for (const a of b.augs) if (a === k) n++; return n; };
 // a list like ['rapid', 'rapid', 'lucky'] as [['rapid', 2], ['lucky', 1]] (oldest first)

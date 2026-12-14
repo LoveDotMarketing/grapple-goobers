@@ -187,6 +187,23 @@ function labelTexture(text, color) {
   labelCache.set(key, t);
   return t;
 }
+// a big golden letter for the B-O-N-K hunt
+const letterCache = new Map();
+function letterTexture(ch) {
+  let t = letterCache.get(ch);
+  if (t) return t;
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.font = '900 210px "Trebuchet MS", system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 26; g.strokeStyle = '#2b1b4b'; g.lineJoin = 'round'; g.strokeText(ch, 128, 138);
+  const grad = g.createLinearGradient(0, 40, 0, 230); grad.addColorStop(0, '#fff3a8'); grad.addColorStop(0.5, '#ffd23f'); grad.addColorStop(1, '#ff8a1f');
+  g.fillStyle = grad; g.fillText(ch, 128, 138);
+  t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  letterCache.set(ch, t);
+  return t;
+}
+const tallBeamGeo = new THREE.CylinderGeometry(0.18, 0.5, 40, 10, 1, true).translate(0, 20, 0);
+const RAINBOW = [0xff5fa2, 0xffd23f, 0x5be04a, 0x3fe0ff, 0xc65bff];
 const gemGeo = new THREE.OctahedronGeometry(0.42, 0), gemRimGeo = new THREE.OctahedronGeometry(0.5, 0);
 const gemRimMat = new THREE.MeshBasicMaterial({ color: 0x2b1b4b, side: THREE.BackSide });
 const ringGeo = new THREE.TorusGeometry(0.9, 0.06, 6, 28).rotateX(Math.PI / 2);
@@ -207,6 +224,16 @@ export function makePickup(p) {
     beacon = new THREE.Mesh(beaconGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
     g.add(beacon);
   }
+  // A B-O-N-K letter: a huge golden letter, a very tall colour-changing beam you can see across the map, and ripple rings.
+  let ltr = null;
+  if (p.k === 'l') {
+    const glow = () => new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: letterTexture('BONK'[p.t] || 'B'), transparent: true })); sp.scale.set(2.2, 2.2, 1); sp.position.y = 1.5;
+    const beam = new THREE.Mesh(tallBeamGeo, glow()), rings = [new THREE.Mesh(ringGeo, glow()), new THREE.Mesh(ringGeo, glow()), new THREE.Mesh(ringGeo, glow())];
+    g.add(sp, beam, ...rings);
+    pad.material.color.setHex(0xffd23f); pad.material.opacity = 0.95;
+    ltr = { sp, beam, rings };
+  }
   // A permanent bonus (rogue-like) is made to stand out: a spinning gem in its own colour, its icon and a word label
   // floating above, a bright pulsing beam, and rings that ripple out along the ground.
   let bonus = null;
@@ -225,6 +252,7 @@ export function makePickup(p) {
     setType(t) {
       p.t = t;
       item.clear();
+      if (ltr) { ltr.sp.material.map = letterTexture('BONK'[t] || 'B'); ltr.sp.material.needsUpdate = true; return; }
       if (bonus) return; // a bonus keeps the look it was built with
       if (p.k === 'g') {
         const gun = buildGun(t); gun.scale.setScalar(2.3); gun.position.z = 0.2; item.add(gun);
@@ -238,6 +266,13 @@ export function makePickup(p) {
     },
     setOn(on) { p.on = on; g.visible = on; },
     update(t) {
+      if (ltr) {
+        const c = RAINBOW[Math.floor(t * 2) % RAINBOW.length];
+        ltr.sp.position.y = 1.5 + Math.sin(t * 2.5) * 0.2; ltr.sp.material.rotation = Math.sin(t * 2) * 0.15;
+        ltr.beam.material.color.setHex(c); ltr.beam.material.opacity = 0.45 + Math.sin(t * 5) * 0.15;
+        ltr.rings.forEach((r, i) => { const k = (t * 0.8 + i / 3) % 1; r.scale.setScalar(0.5 + k * 2.4); r.position.y = 0.05; r.material.color.setHex(c); r.material.opacity = 0.8 * (1 - k); });
+        return;
+      }
       if (bonus) {
         const bob = Math.sin(t * 3 + p.x) * 0.12;
         bonus.gem.rotation.y = t * 2.5; bonus.gem.position.y = 0.85 + bob; bonus.gem.scale.setScalar(1 + Math.sin(t * 6 + p.z) * 0.08);
@@ -250,6 +285,7 @@ export function makePickup(p) {
     },
     dispose() {
       pad.material.dispose(); if (beacon) beacon.material.dispose();
+      if (ltr) { ltr.sp.material.dispose(); ltr.beam.material.dispose(); for (const r of ltr.rings) r.material.dispose(); }
       if (bonus) { bonus.gem.material.dispose(); bonus.icon.material.dispose(); bonus.label.material.dispose(); bonus.beam.material.dispose(); for (const r of bonus.rings) r.material.dispose(); }
     },
   };

@@ -12,7 +12,7 @@ import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from 
 import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
-import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
+import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, BONK, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
 import * as Powers from './server/powers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -177,12 +177,43 @@ function buildPickups() {
   }
   const bs = shuffle(m.boostSpots.slice()).slice(0, Math.max(3, Math.round(m.boostSpots.length * (bonus ? 0.5 : 0.25))));
   for (const b of bs) G.pickups.push({ k: 'b', t: rand(3), x: b.x, y: b.y, z: b.z, on: true, at: 0 });
+  if (G.rogue) { // B-O-N-K letters: two empty slots that the letter timer fills in, up on roofs and other high places
+    G.letterSpots = letterSpots(m); G.letterAt = Date.now() + 4000 + RG.letterFirst;
+    for (let i = 0; i < 2; i++) G.pickups.push({ k: 'l', t: 0, x: 0, y: -50, z: 0, on: false, at: Infinity, until: 0 });
+  }
   if (G.rogue) { // little permanent bonuses lying around the map; each can be grabbed once per round
     const n = Math.min(m.spawns.length, 5 + humans().length * 2);
     shuffle(m.spawns.slice()).slice(0, n).forEach((sp, i) => G.pickups.push({ k: 's', t: i === 0 || Math.random() < 0.15 ? STATS.length - 1 : rand(STATS.length - 1), x: sp.x, y: sp.y + 0.15, z: sp.z, on: true, at: Infinity })); // always at least one re-roll token
   }
 }
 
+// Where B-O-N-K letters can appear: their own pool of spots, up high. Flat tops of solid things at least 4 m up with room to stand.
+function letterSpots(m) {
+  const out = [], lim = m.half - 2;
+  const free = (x, y, z) => !m.boxes.some(b => !(b.f & 1) && x + 0.4 > b.x0 && x - 0.4 < b.x1 && z + 0.4 > b.z0 && z - 0.4 < b.z1 && y + 1.9 > b.y0 && y + 0.05 < b.y1);
+  for (const b of m.boxes) {
+    if ((b.f & 1) || b.y1 < 4 || b.y1 > 45 || b.x1 - b.x0 < 1.6 || b.z1 - b.z0 < 1.6) continue;
+    const x = (b.x0 + b.x1) / 2, z = (b.z0 + b.z1) / 2;
+    if (Math.abs(x) > lim || Math.abs(z) > lim || !free(x, b.y1, z)) continue;
+    out.push({ x, y: b.y1 + 0.15, z });
+  }
+  return out.length >= 4 ? out : m.spawns.map(s => ({ x: s.x, y: s.y + 0.15, z: s.z }));
+}
+// Every so often a letter appears at one of those spots (two at most), and fades away if nobody fetches it.
+function letterTick(now) {
+  const slots = G.pickups.map((p, i) => [p, i]).filter(([p]) => p.k === 'l');
+  for (const [p, i] of slots) if (p.on && now >= p.until) { p.on = false; cast({ t: 'pick', i, id: 0, k: 'l' }); }
+  if (now < G.letterAt) return;
+  G.letterAt = now + RG.letterEvery;
+  const slot = slots.find(([p]) => !p.on); if (!slot || !G.letterSpots.length) return;
+  const [p, i] = slot, sp = G.letterSpots[rand(G.letterSpots.length)];
+  if (G.world.hit(sp.x, sp.y + 0.05, sp.z) >= 0 || !G.world.raycast(sp.x, sp.y + 0.3, sp.z, 0, -1, 0, 3)) return; // that spot has been blown up or blocked: try again next time
+  // a letter somebody still needs, if there is one
+  let need = 0; for (const h of humans()) if (h.rg && !h.rg.bonk) need |= ~h.rg.letters & 15;
+  const opts = [0, 1, 2, 3].filter(l => need & (1 << l));
+  p.t = opts.length ? opts[rand(opts.length)] : rand(4); p.x = sp.x; p.y = sp.y; p.z = sp.z; p.on = true; p.until = now + RG.letterLife;
+  cast({ t: 'pon', i, k: p.t, x: r2(p.x), y: r2(p.y), z: r2(p.z), ms: RG.letterLife });
+}
 function roundMsg(e) {
   const now = Date.now();
   return {
@@ -207,6 +238,7 @@ function syncBots() {
 function startMatch() {
   for (const e of G.ents.values()) { e.wins = 0; e.total = 0; }
   G.rogue = G.settings.mode === 'rogue'; G.rounds = G.rogue ? RG.rounds : G.settings.rounds; G.ffa = false;
+  G.waveNo = Number(process.env.TEST_WAVE) || 0; // the horde's wave number carries on from one horde round to the next for the whole match
   syncBots();
   G.round = 0; G.roundGun = -1; G.pendingFx = null;
   if (G.rogue) { // everyone starts with just the Pew Pew and some pocket money, then goes shopping
@@ -271,7 +303,7 @@ function nextRound() {
       if (n > 1) G.bossName = all.map(o => o.name).join(', ');
     }
   }
-  else if (G.mode === 'horde') { startHorde(G, now); if (G.rogue) G.horde.wave = Math.max(0, G.round / 2 - 1); } // later horde rounds start on a later wave
+  else if (G.mode === 'horde') startHorde(G, now); // picks up at the wave the last horde round got to
   else if (G.fx === 'minis') spawnMinis(G);
   cast(roster());
   if (G.rogue) { // anyone who did not choose a class in time gets a random one
@@ -279,7 +311,7 @@ function nextRound() {
     for (const e of G.ents.values()) {
       if (!e.rg) continue;
       if (!e.rg.cls && G.round >= RG.classRound) e.rg.cls = keys[rand(keys.length)];
-      else if (e.rg.need2) e.rg.clsUp = true; // no round 6 choice made: power up the class you have
+      while (e.rg.cls && e.rg.pend > 0) autoClass(e); // class choices nobody made: power up first, then a random extra class
       e.rg.need = e.rg.need2 = false; e.hp = bodyStats(e.rg).maxHp;
     }
     Powers.resetRound(G);
@@ -498,6 +530,7 @@ const botApi = { botFire };
 // what the monster code may call back into
 const mobApi = {
   cast, damage, scores,
+  explode: p => explode(p),
   heal: (e, amt) => heal(e, amt),
   // rogue-like: a gun hit on a monster goes through the attacker's powers first (returns the damage to do)
   preHit(by, m, amt) { return by.rg ? amt * Powers.gunMul(by) + Powers.onHit(G, mobApi, by, m, amt, Date.now()) : amt; },
@@ -533,7 +566,7 @@ function onDealt(e, amt, w) {
   const L = gunFor(w, e.rg, false).leech;
   if (L) { e.leechAcc = (e.leechAcc || 0) + amt * L; if (e.leechAcc >= 1) { const n = Math.floor(e.leechAcc); e.leechAcc -= n; heal(e, n); } }
 }
-const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, pows: e.rg.pows, cls: e.rg.cls, cls2: e.rg.cls2, clsUp: e.rg.clsUp }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
+const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, pows: e.rg.pows, cls: e.rg.cls, xcls: e.rg.xcls, clsUp: e.rg.clsUp, letters: e.rg.letters, bonk: e.rg.bonk, pend: e.rg.pend }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
 const sendRg = e => { e.rgDirty = false; if (e.ws) send(e.ws, rgMsg(e)); };
 
 // Everything this Goober could be offered right now: guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
@@ -595,6 +628,14 @@ function takeDraft(e, i, to) {
   o.sold = true;
   return true;
 }
+// Use up one waiting class choice without asking: power up the first class if that has not been done, else add a random new class.
+// coin = toss a coin between the two instead (bots do this).
+function autoClass(e, coin) {
+  const b = e.rg, free = Object.keys(CLASSES).filter(k => k !== b.cls && !b.xcls.includes(k));
+  b.pend--;
+  if (!b.clsUp && (!coin || Math.random() < 0.5 || !free.length)) b.clsUp = true;
+  else if (free.length) b.xcls.push(free[rand(free.length)]);
+}
 // bots go shopping too: guns, gun modifiers and augments (they do not use abilities)
 function botShop(e) {
   for (let n = 0; n < 3; n++) {
@@ -617,11 +658,13 @@ function toShop() {
     e.alive = false; e.ready = false; e.rg.draft = null; rollOffers(e); rollDraft(e);
     if (G.round > 0) e.rg.rerolls += RG.roundRerolls + lv(e.rg, 'tycoon', 0, 1, 2);
     e.rg.need = !e.rg.cls && G.round + 1 >= RG.classRound; // time to choose a class
-    e.rg.need2 = !!e.rg.cls && !e.rg.cls2 && !e.rg.clsUp && G.round + 1 >= RG.class2Round; // round 6: power it up, or add a second class
+    if (e.rg.cls && !e.rg.r6 && G.round + 1 >= RG.class2Round) { e.rg.r6 = true; e.rg.pend++; } // round 6: one more class choice
+    e.rg.need2 = !!e.rg.cls && e.rg.pend > 0; // power up your class (once only), or add another class
     if (e.bot) {
       const keys = Object.keys(CLASSES);
       if (e.rg.need) { e.rg.cls = keys[rand(keys.length)]; e.rg.need = false; }
-      else if (e.rg.need2) { if (Math.random() < 0.5) e.rg.clsUp = true; else e.rg.cls2 = keys.filter(k => k !== e.rg.cls)[rand(keys.length - 1)]; e.rg.need2 = false; }
+      while (e.rg.cls && e.rg.pend > 0) autoClass(e, true);
+      e.rg.need2 = false;
       botDraft(e); botShop(e);
     }
   }
@@ -660,7 +703,19 @@ function doPickups(now) {
       if (!e.alive) continue;
       const dx = e.x - p.x, dz = e.z - p.z, dy = e.y + 0.9 - p.y;
       if (dx * dx + dz * dz > 1.7 || Math.abs(dy) > 1.8) continue;
-      if (p.k === 's') { // a permanent little bonus (rogue-like)
+      if (p.k === 'l') { // a B-O-N-K letter
+        if (!e.rg) continue;
+        const bit = 1 << p.t, had = !!(e.rg.letters & bit);
+        if (had || e.rg.bonk) e.rg.gold += RG.letterGold; else e.rg.letters |= bit;
+        let done = false;
+        if (e.rg.letters === 15 && !e.rg.bonk) { // all four: one bonus class choice, once only
+          e.rg.bonk = true; e.rg.pend++; done = true;
+          if (e.bot || G.round >= G.rounds) { if (e.rg.cls) autoClass(e, e.bot); e.hp = Math.min(e.hp + 20, bodyStats(e.rg).maxHp); G.showDirty = true; } // no shop left (or a bot): it happens right away
+        }
+        p.on = false;
+        cast({ t: 'pick', i, id: e.id, k: 'l', l: p.t, had, got: e.rg.letters, done, now: done && (e.bot || G.round >= G.rounds) });
+        sendRg(e);
+      } else if (p.k === 's') { // a permanent little bonus (rogue-like)
         if (!e.rg) continue;
         e.rg.stats[p.t]++; if (STATS[p.t].key === 'hp') e.hp += 6; else if (STATS[p.t].key === 'reroll') e.rg.rerolls++;
         p.on = false;
@@ -710,7 +765,8 @@ function tickRoom(now, dt) {
       }
     }
     if (G.navDirty && now - G.navDirty > 1200) { G.nav = new NavGrid(G.world); G.navDirty = 0; } // bots learn about new holes in walls
-    if (G.rogue || G.mode === 'horde') Powers.tick(G, mobApi, dt, now); // also runs fire and frost from elite gremlins in classic horde rounds
+    if (G.rogue || G.mode === 'horde') Powers.tick(G, mobApi, dt, now);
+    if (G.rogue && live) letterTick(now); // also runs fire and frost from elite gremlins in classic horde rounds
     if (G.rogue && G.scoreDirty && now - (G.scoreAt || 0) > 1000) { G.scoreDirty = false; G.scoreAt = now; cast(scores()); }
     if (G.mode === 'horde') updateHorde(G, dt, now, live, mobApi);
     else if (G.mobs.length) updateMobs(G, dt, now, live, mobApi);
@@ -901,9 +957,10 @@ function onMessage(ws, m) {
       if (m.t === 'buy') { if (buy(e, m.i, m.to)) cast(scores()); }
       else if (m.t === 'draft') takeDraft(e, m.i, m.to);
       else if (m.t === 'cls2') { // round 6: 'up' powers up your class, a class name adds it as a second class
-        if (!e.rg.need2) return;
-        if (m.k === 'up') e.rg.clsUp = true; else if (Object.hasOwn(CLASSES, m.k) && m.k !== e.rg.cls) e.rg.cls2 = m.k; else return;
-        e.rg.need2 = false;
+        if (!e.rg.need2 || e.rg.pend < 1) return;
+        if (m.k === 'up') { if (e.rg.clsUp) return; e.rg.clsUp = true; } // a class can only be powered up once
+        else if (Object.hasOwn(CLASSES, m.k) && m.k !== e.rg.cls && !e.rg.xcls.includes(m.k)) e.rg.xcls.push(m.k); else return;
+        e.rg.pend--; e.rg.need2 = e.rg.pend > 0;
       }
       else if (m.t === 'cls') { if (e.rg.need && !e.rg.cls && Object.hasOwn(CLASSES, m.k)) { e.rg.cls = m.k; e.rg.need = false; } } // choose a class (once)
       else if (m.t === 'reroll') { // new offers: a re-roll token if you have one, gold if not. The free pick only takes tokens.

@@ -97,7 +97,11 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
   for going fast, being hurt, bonking a lot, or hoarding gold. Lucky Seven makes every 7th hit a triple.
   Burning spreads when its victim is bonked; chilled enemies are slower and take a quarter more damage from powers.
 - **Classes:** in the shop before round 3 everyone chooses one, for keeps (no choice = a random one). In the shop before round 6
-  everyone chooses again: power up the class they have, or add a second class at normal strength (no choice = power up). Bruiser (tough, body powers
+  everyone gets another class choice: power up the class they have (this can only ever be done once), or add another class
+  at normal strength (no choice = power up).
+- **B-O-N-K letters:** every 20 seconds or so a big golden letter appears somewhere high up, under a rainbow beam, and stays
+  for 45 seconds. Collect B, O, N and K (they carry over between rounds) for one bonus class choice in the next shop. The
+  reward is given once; after that, or for a letter you already have, a letter is worth 20 gold. Bruiser (tough, body powers
   stronger), Speedster (fast, extra air hop), Elementalist (fire, frost and lightning stronger), Sharpshooter (gun damage and
   headshots), Wizard (better abilities), Tycoon (gold, cheaper shop, re-rolls), Reaper (heals on bonks, built-in Soul Jar).
 - **Little permanent bonuses** (glowing icons on the map): +6 max health, +2% speed, +3% damage, +3% fire speed, +3% jump.
@@ -123,6 +127,12 @@ the map at once. Every gremlin you bonk counts as a bonk, and the most bonks win
 | 🔴 Boomer Gremlin | Runs up, lights its fuse (it blinks and whistles) and explodes. Bonk it early and it blows up the gremlins around it instead. From wave 2. |
 | 🟦 Spitter Gremlin | Stops at a distance and spits slow blobs you can dodge. From wave 2. |
 
+**The wave number carries on through the whole match.** If one horde round ends on wave 4, the next horde round starts on
+wave 5. Every wave gremlins get 12% more health and a touch (1.5%) more speed.
+
+**You can see them coming.** A purple portal with a ring on the ground opens about a second before each gremlin steps out
+(a much bigger one for a mini boss).
+
 **Waves get nastier as well as bigger.** More gremlins can be on the map at once as waves go on (40 on wave 1, 4 more
 each wave, up to 60), and the gremlins have an item pool of their own:
 
@@ -131,6 +141,8 @@ each wave, up to 60), and the gremlins have an item pool of their own:
 - **Gremlin items:** Tough, Swift, Vicious (plain number boosts); Armoured, Regrowing, Splitting (change the gremlin);
   Burning, Frosty, Shocking, Volatile (do something to you). The name tells you what it has, e.g. "Burning Swift Hopper Gremlin".
 - In Rogue-like mode an elite is worth double score and gold, and a mini boss eight times.
+- **Giants grow with the wave number too:** more health and speed each wave, and they carry gremlin items (one from wave 2,
+  two from wave 5, three from wave 8), so you can meet a "Swift Armoured Kong Bonk".
 
 ## Monster rounds
 

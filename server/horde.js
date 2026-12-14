@@ -6,12 +6,13 @@
 //   hopper: leaps at you and on to roofs   boomer: runs up and explodes   spitter: spits slow blobs from a distance
 import { HORDE, SPIT, GREM_AFFIX, GREM_SIZE, affixBit, gremName } from '../shared/constants.js';
 import { SKILLS } from './bots.js';
-import { hurtMob } from './monsters.js';
+import { hurtMob, touch, rollAffixes } from './monsters.js';
 
 export const HORDE_MAX_ALIVE = 40; // gremlins on the map at once on wave 1 (4 more each wave, up to 60)
 const ELITE_CHANCE = 1 / 7, MINI_KINDS = [0, 1, 3, 5]; // which kinds can be a mini boss: plain, big, hopper, spitter
 const A = Object.fromEntries(GREM_AFFIX.map(a => [a.key, affixBit(a.key)]));
 const maxAlive = wave => Math.min(60, HORDE_MAX_ALIVE + 4 * Math.max(0, wave - 1));
+const PORTAL_MS = 1100; // how long a spawn portal is open before the gremlin steps out
 const FLOW_EVERY = 400, SPAWN_EVERY = 350, WAVE_GAP = 4000, BITE_EVERY = 900, FAR = 65535;
 const HOP_GRAV = 22, HOP_RANGE = 12, HOP_EVERY = 1700, FUSE = 700, SPIT_EVERY = 2300, SPIT_RANGE = 17, SPIT_HIT = 0.55;
 
@@ -19,8 +20,9 @@ const skillOf = G => SKILLS[G.settings.skill] || SKILLS.normal;
 const fighters = G => { let n = 0; for (const e of G.ents.values()) if (e.ws || e.bot) n++; return Math.max(1, n); };
 const r1 = v => Math.round(v * 10) / 10;
 
+// The wave number carries on from the last horde round of this match (G.waveNo), so the horde keeps growing all game.
 export function startHorde(G, now) {
-  G.horde = { wave: 0, total: 0, toSpawn: 0, brutes: 0, spawnAt: 0, nextWaveAt: G.warmUntil, flowAt: 0, dist: null, nav: null, q: null, snap: 0, spits: [], nextSpit: 1, minis: 0, shockAt: 0 };
+  G.horde = { pending: [], wave: G.waveNo || 0, total: 0, toSpawn: 0, brutes: 0, spawnAt: 0, nextWaveAt: G.warmUntil, flowAt: 0, dist: null, nav: null, q: null, snap: 0, spits: [], nextSpit: 1, minis: 0, shockAt: 0 };
 }
 
 // how many gremlins a wave has: more each wave, and more when more Goobers are fighting
@@ -60,55 +62,51 @@ function buildFlow(G) {
   }
 }
 
-// n different random things from the gremlins' item pool, as a bit mask
-function rollAffixes(n) {
-  let mask = 0;
-  for (let k = 0; k < 20 && n > 0; k++) { const bit = 1 << Math.floor(Math.random() * GREM_AFFIX.length); if (!(mask & bit)) { mask |= bit; n--; } }
-  return mask;
-}
-// big: 0 = an ordinary gremlin (which may still roll elite), 2 = a mini boss. at = [x, z] to spawn right there (used by Splitting).
-function spawnOne(G, type, now, big = 0, at = null) {
-  const T = HORDE[type], H = G.horde, sp = G.map.spawns;
-  let x, z;
-  if (at) { x = at[0]; z = at[1]; }
-  else {
-    // a spawn spot far from every Goober (best of a few random picks)
-    let best = sp[0], bd = -1;
-    for (let k = 0; k < 6; k++) {
-      const s = sp[Math.floor(Math.random() * sp.length)];
-      let d = 1e9;
-      for (const e of G.ents.values()) if (e.alive) d = Math.min(d, Math.hypot(e.x - s.x, e.z - s.z));
-      if (d > bd) { bd = d; best = s; }
-    }
-    const c = G.nav.open(best.x + (Math.random() - 0.5) * 3, best.z + (Math.random() - 0.5) * 3);
-    if (c < 0) return null;
-    const n = G.nav.n; x = (c % n) + 0.5 - G.nav.half; z = ((c / n) | 0) + 0.5 - G.nav.half;
+// where the next gremlin comes in: a spawn spot far from every Goober (best of a few random picks). Returns [x, z] or null.
+function pickSpot(G) {
+  const sp = G.map.spawns;
+  let best = sp[0], bd = -1;
+  for (let k = 0; k < 6; k++) {
+    const s = sp[Math.floor(Math.random() * sp.length)];
+    let d = 1e9;
+    for (const e of G.ents.values()) if (e.alive) d = Math.min(d, Math.hypot(e.x - s.x, e.z - s.z));
+    if (d > bd) { bd = d; best = s; }
   }
+  const c = G.nav.open(best.x + (Math.random() - 0.5) * 3, best.z + (Math.random() - 0.5) * 3);
+  if (c < 0) return null;
+  const n = G.nav.n;
+  return [(c % n) + 0.5 - G.nav.half, ((c / n) | 0) + 0.5 - G.nav.half];
+}
+// A gremlin is on its way: a portal opens where it will appear, so everyone can see it coming. It steps out a second later.
+function openPortal(G, type, now, big, api) {
+  const at = pickSpot(G); if (!at) return false;
+  G.horde.pending.push({ at, when: now + PORTAL_MS, type, big });
+  api.cast({ t: 'portal', x: r1(at[0]), y: r1(G.world.groundH(at[0], at[1])), z: r1(at[1]), ms: PORTAL_MS, big });
+  return true;
+}
+// big: 0 = an ordinary gremlin (which may still roll elite), 2 = a mini boss. at = [x, z]. small = a little one from a Splitting gremlin.
+function spawnOne(G, type, now, big, at, small = false) {
+  const T = HORDE[type], H = G.horde, x = at[0], z = at[1];
   // elites: about 1 in 7 gets something from the gremlin item pool (two things on later waves). Mini bosses always get two or three.
   let aff = 0;
   if (big === 2) aff = rollAffixes(H.wave >= 4 ? 3 : 2);
-  else if (!at && Math.random() < ELITE_CHANCE) { big = 1; aff = rollAffixes(H.wave >= 4 && Math.random() < 0.4 ? 2 : 1); }
+  else if (!small && Math.random() < ELITE_CHANCE) { big = 1; aff = rollAffixes(H.wave >= 4 && Math.random() < 0.4 ? 2 : 1); }
   const size = GREM_SIZE[big];
-  let hp = T.hp * (1 + 0.12 * (H.wave - 1)) * (big === 2 ? 9 : big === 1 ? 1.4 : 1) * (at ? 0.5 : 1);
+  let hp = T.hp * (1 + 0.12 * (H.wave - 1)) * (big === 2 ? 9 : big === 1 ? 1.4 : 1) * (small ? 0.5 : 1);
   if (aff & A.tough) hp *= 2.2;
   hp = Math.round(hp);
   const gy = G.world.groundH(x, z);
   const m = {
     mob: true, horde: type, id: G.nextMob++, name: 'a ' + gremName(type, aff, big), x, y: T.fly ? gy + 3 : gy, z, yaw: Math.random() * 6.28,
-    r: T.r * size, h: T.h * size, aimY: T.h * size * 0.55, spd: T.spd * (0.9 + Math.random() * 0.2) * (aff & A.swift ? 1.5 : 1) * (big === 2 ? 0.9 : 1),
+    r: T.r * size, h: T.h * size, aimY: T.h * size * 0.55, spd: T.spd * (0.9 + Math.random() * 0.2) * (aff & A.swift ? 1.5 : 1) * (big === 2 ? 0.9 : 1) * (1 + Math.min(0.35, 0.015 * Math.max(0, H.wave - 1))), // a touch faster every wave
     hp, maxHp: hp, alive: true, safeUntil: 0, biteAt: now + 600,
     air: false, vx: 0, vy: 0, vz: 0, hopAt: now + 1000 + Math.random() * 1000, fuseAt: 0, spitAt: now + 1200 + Math.random() * 1200, losAt: 0, los: false, boomed: false,
-    aff, big, dmgK: (aff & A.vicious ? 1.8 : 1) * (big === 2 ? 1.6 : 1), armor: aff & A.armored ? 0.5 : 1, split: false, hurtAt: 0, regenAcc: 0, small: !!at,
+    aff, big, dmgK: (aff & A.vicious ? 1.8 : 1) * (big === 2 ? 1.6 : 1), armor: aff & A.armored ? 0.5 : 1, split: false, hurtAt: 0, regenAcc: 0, small,
   };
   G.mobs.push(m);
+  if (big === 2 && G.hordeCast) G.hordeCast({ t: 'mboss', id: m.id, name: m.name.slice(2) });
   return m;
 }
-// what an elite's attack does on top of its damage
-function touch(G, m, e, now, api) {
-  if (m.aff & A.burning) { e.burnUntil = now + 3000; e.burnDps = 6 * m.dmgK; e.burnBy = m.by || m.id; e.burnAcc = e.burnAcc || 0; api.cast({ t: 'status', id: e.id, k: 'burn', ms: 3000 }); }
-  if (m.aff & A.frosty) { e.chillUntil = now + 2500; api.cast({ t: 'status', id: e.id, k: 'chill', ms: 2500 }); }
-}
-
 function nearest(G, m) {
   let best = null, bd = 1e9;
   for (const e of G.ents.values()) {
@@ -262,23 +260,25 @@ function stepSpits(G, dt, api) {
 
 // api: { cast, damage, scores }
 export function updateHorde(G, dt, now, live, api) {
+  G.hordeCast = api.cast;
   const H = G.horde, nav = G.nav, sk = skillOf(G);
   // boomers that were bonked go off (this can set off their neighbours, which then go off next tick)
   const goesBoom = m => HORDE[m.horde].boom || (m.aff & A.volatile);
   for (const m of [...G.mobs]) {
     if (m.alive) continue;
     if (!m.boomed && goesBoom(m)) boom(G, m, api, m.killer || 0);
-    if ((m.aff & A.splitter) && !m.split && m.killer) { m.split = true; for (const dx of [-0.7, 0.7]) spawnOne(G, m.horde === 1 ? 0 : m.horde, now, 0, [m.x + dx, m.z + dx * 0.5]); } // Splitting: two little ones pop out
+    if ((m.aff & A.splitter) && !m.split && m.killer) { m.split = true; for (const dx of [-0.7, 0.7]) spawnOne(G, m.horde === 1 ? 0 : m.horde, now, 0, [m.x + dx, m.z + dx * 0.5], true); } // Splitting: two little ones pop out
   }
   if (G.mobs.some(m => !m.alive)) G.mobs = G.mobs.filter(m => m.alive || (goesBoom(m) && !m.boomed));
   const mobs = G.mobs;
   if (!live) return;
 
   // waves: when the last gremlin of a wave is bonked, the next (bigger) wave is on its way
-  if (!H.toSpawn && !mobs.length) {
+  for (let i = H.pending.length - 1; i >= 0; i--) { const p = H.pending[i]; if (now >= p.when) { H.pending.splice(i, 1); spawnOne(G, p.type, now, p.big, p.at); } } // portals that are due
+  if (!H.toSpawn && !mobs.length && !H.pending.length) {
     if (!H.nextWaveAt) H.nextWaveAt = now + WAVE_GAP;
     else if (now >= H.nextWaveAt) {
-      H.wave++; H.nextWaveAt = 0;
+      H.wave++; H.nextWaveAt = 0; G.waveNo = H.wave;
       H.total = H.toSpawn = waveSize(G, H.wave);
       H.brutes = H.wave >= HORDE[1].from ? Math.min(6, Math.floor(H.wave / 2)) : 0;
       H.minis = H.wave >= 2 ? 1 + Math.floor((H.wave - 2) / 3) : 0; // a mini boss from wave 2, two from wave 5, three from wave 8
@@ -286,14 +286,13 @@ export function updateHorde(G, dt, now, live, api) {
     }
   }
   if (H.minis && H.toSpawn <= H.total * 0.6 && now >= H.spawnAt) { // mini bosses turn up once the wave is under way
-    const m = spawnOne(G, MINI_KINDS[Math.floor(Math.random() * MINI_KINDS.length)], now, 2);
-    if (m) { H.minis--; H.spawnAt = now + SPAWN_EVERY; api.cast({ t: 'mboss', id: m.id, name: m.name.slice(2) }); }
+    if (openPortal(G, MINI_KINDS[Math.floor(Math.random() * MINI_KINDS.length)], now, 2, api)) { H.minis--; H.spawnAt = now + SPAWN_EVERY; }
   }
-  if (H.toSpawn && now >= H.spawnAt && mobs.length < maxAlive(H.wave)) {
+  if (H.toSpawn && now >= H.spawnAt && mobs.length + H.pending.length < maxAlive(H.wave)) {
     H.spawnAt = now + SPAWN_EVERY;
     let type = pickType(H.wave);
     if (H.brutes && Math.random() < H.brutes / H.toSpawn + 0.05) { type = 1; H.brutes--; }
-    if (spawnOne(G, type, now)) H.toSpawn--;
+    if (openPortal(G, type, now, 0, api)) H.toSpawn--;
   }
 
   if (now >= H.flowAt || H.nav !== nav) { H.flowAt = now + FLOW_EVERY; buildFlow(G); }
@@ -346,5 +345,5 @@ export function updateHorde(G, dt, now, live, api) {
 export function hordeSnap(G) {
   const H = G.horde, alive = G.mobs.filter(m => m.alive);
   // line = [..., state, item mask, size] (size 0 plain, 1 elite, 2 mini boss); the last two are left off for plain gremlins
-  return { h: alive.map(m => { const l = [m.id, m.horde, r1(m.x), r1(m.y), r1(m.z), r1(m.yaw), m.hp, m.fuseAt ? 1 : m.air ? 2 : 0]; if (m.aff || m.big || m.small) l.push(m.aff, m.small ? 3 : m.big); return l; }), hw: [H.wave, H.toSpawn + alive.length, H.total] };
+  return { h: alive.map(m => { const l = [m.id, m.horde, r1(m.x), r1(m.y), r1(m.z), r1(m.yaw), m.hp, m.fuseAt ? 1 : m.air ? 2 : 0]; if (m.aff || m.big || m.small) l.push(m.aff, m.small ? 3 : m.big); return l; }), hw: [H.wave, H.toSpawn + H.pending.length + alive.length, H.total] };
 }
