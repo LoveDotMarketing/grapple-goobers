@@ -3,6 +3,9 @@
 import { WEAPONS, MAX_HP } from './constants.js';
 
 export const RG = {
+  // One round before the final is a DOUBLE GOLD round. It is random, but more likely every round, and certain by round 6.
+  // goldChance[n - 1] = the chance that round n is the one, if it has not happened yet.
+  goldChance: [0.1, 0.18, 0.3, 0.45, 0.65, 1],
   // classRound = the shop before this round is where everyone picks a class
   rounds: 7, shopMs: 45000, classRound: 3, class2Round: 6, // class2Round: power up your class or add a second one
   startGold: 200, roundGold: 60,

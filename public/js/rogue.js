@@ -75,7 +75,7 @@ export function renderShop(S) {
     $('shopClass').innerHTML = (b.clsUp ? '' : `<div class="offer cls up" data-cls="up" data-two="1"><span>${C.icon}⬆️</span><b>Power up ${esc(C.name)}</b><small>${esc(CLASS_UP[b.cls])}</small></div>`) + // a class can only be powered up once
       Object.entries(CLASSES).filter(([k]) => k !== b.cls && !(b.xcls || []).includes(k)).map(([k, X]) => `<div class="offer cls" data-cls="${k}" data-two="1"><span>${X.icon}</span><b>+ ${esc(X.name)}</b><small>${esc(X.desc)}</small></div>`).join('');
   } else if (rg.need) $('shopClass').innerHTML = Object.entries(CLASSES).map(([k, C]) => `<div class="offer cls" data-cls="${k}"><span>${C.icon}</span><b>${esc(C.name)}</b><small>${esc(C.desc)}</small></div>`).join('');
-  $('shopTitle').textContent = `Round ${n.next || '?'} of ${n.of || RG.rounds}: ${KIND_NAME[n.kind] || ''}`;
+  $('shopTitle').textContent = `Round ${n.next || '?'} of ${n.of || RG.rounds}: ${KIND_NAME[n.kind] || ''}` + (n.gold2 ? '  💰 DOUBLE GOLD!' : '');
   // the free pick: one of three
   $('draftTitle').textContent = taken ? '🎁 Free pick taken!' : '🎁 Free pick: choose ONE of these';
   $('shopDraft').innerHTML = draft.map((o, i) => card(o, i, o.sold ? 'got no' : taken ? 'sold no' : '', o.sold ? 'YOURS' : taken ? '' : 'FREE', pick && pick.src === 'draft' && pick.i === i)).join('');

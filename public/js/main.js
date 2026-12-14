@@ -465,7 +465,9 @@ function startRound(m) {
   const now = performance.now();
   S.roundEnd = now + m.ms; S.warmEnd = now + m.warm; S.guns = m.guns; S.roundGun = m.gun; S.lastCount = -1; S.lastSec = -1;
   placeMe(m.you);
-  $('roundInfo').textContent = `Round ${m.n} of ${m.of}` + (S.rogue ? ` · ${KIND_NAME[S.kind] || ''}` : '');
+  $('roundInfo').textContent = `Round ${m.n} of ${m.of}` + (S.rogue ? ` · ${KIND_NAME[S.kind] || ''}` : '') + (m.gold2 ? ' · 💰 DOUBLE GOLD' : '');
+  S.gold2 = !!m.gold2; $('rgGold').classList.toggle('x2', S.gold2);
+  if (S.gold2) setTimeout(() => { if (S.inRound && S.gold2) { UI.announce('💰 DOUBLE GOLD ROUND!', 'Everything you earn this round counts twice', 3500); sfx.saved(); } }, 5200);
   $('mapName').textContent = `${m.map.name}${m.saved ? ' 💾' : ''} · ${m.map.theme.name}`;
   S.mode = m.mode || 'pvp'; S.fx = m.fx || null; S.skipN = 0; S.skipNeed = 0; S.skipped = false; S.bossHud = '';
   clearMobs(); clearSpits(); S.mobNames.clear();

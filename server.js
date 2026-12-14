@@ -223,7 +223,7 @@ function roundMsg(e) {
   const now = Date.now();
   return {
     t: 'round', n: G.round, of: G.rounds, map: G.map, guns: G.settings.guns, gun: G.roundGun, saved: !!G.savedId,
-    gone: G.gone, mode: G.mode, fx: G.fx, rg: G.rogue, ffa: G.ffa, kind: G.rogue ? roundKind(G.round) : '', boss: G.mode === 'boss' && G.mobs[0] ? G.mobs[0].kind : -1, giants: G.mode === 'boss' ? G.mobs.filter(o => !o.mini && o.horde === undefined).length : 0,
+    gone: G.gone, mode: G.mode, fx: G.fx, rg: G.rogue, gold2: G.rogue && G.gold2, ffa: G.ffa, kind: G.rogue ? roundKind(G.round) : '', boss: G.mode === 'boss' && G.mobs[0] ? G.mobs[0].kind : -1, giants: G.mode === 'boss' ? G.mobs.filter(o => !o.mini && o.horde === undefined).length : 0,
     ms: Math.max(0, G.endsAt - now), warm: Math.max(0, G.warmUntil - now),
     pickups: G.pickups.map(p => [p.k, p.t, p.x, p.y, p.z, p.on ? 1 : 0]),
     you: { x: e.x, y: e.y, z: e.z, yaw: e.yaw, inv: e.inv, cur: e.cur },
@@ -243,6 +243,7 @@ function syncBots() {
 function startMatch() {
   for (const e of G.ents.values()) { e.wins = 0; e.total = 0; }
   G.rogue = G.settings.mode === 'rogue'; G.rounds = G.rogue ? RG.rounds : G.settings.rounds; G.ffa = false;
+  G.goldDone = false; G.gold2 = false; G.gold2Next = false; // rogue-like: has the double gold round happened / is it this round / is it the next one
   G.waveNo = Number(process.env.TEST_WAVE) || 0; // the horde's wave number carries on from one horde round to the next for the whole match
   syncBots();
   G.round = 0; G.roundGun = -1; G.pendingFx = null;
@@ -288,6 +289,7 @@ function nextRound() {
     const kind = roundKind(G.round);
     G.mode = kind === 'pvp' ? 'pvp' : kind === 'pve' ? 'horde' : 'boss';
     G.ffa = kind === 'final'; G.pendingFx = null;
+    G.gold2 = G.gold2Next; G.gold2Next = false;
   }
   if (G.mode === 'pvp') { G.fx = G.pendingFx; G.pendingFx = null; } else G.fx = null;
   if (TEST_FX && G.round === 1 && G.mode === 'pvp') G.fx = TEST_FX;
@@ -561,7 +563,7 @@ const heal = (e, amt) => { if (e.alive && amt > 0) e.hp = Math.min(bodyStats(e.r
 function award(e, score, gold) {
   if (!G.rogue || !e.rg) return;
   e.rg.score += Math.round(score); e.rs += Math.round(score);
-  e.rg.goldAcc = (e.rg.goldAcc || 0) + gold * bodyStats(e.rg).gold;
+  e.rg.goldAcc = (e.rg.goldAcc || 0) + gold * bodyStats(e.rg).gold * (G.gold2 ? 2 : 1); // everything earned in the double gold round counts twice
   const whole = Math.floor(e.rg.goldAcc); e.rg.goldAcc -= whole; e.rg.gold += whole;
   e.rgDirty = true; G.scoreDirty = true;
 }
@@ -577,7 +579,7 @@ const sendRg = e => { e.rgDirty = false; if (e.ws) send(e.ws, rgMsg(e)); };
 // Everything this Goober could be offered right now: guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
 function offerPool(e) {
   const b = e.rg, pool = [];
-  for (let w = 1; w < GUN_COUNT; w++) if (!(e.inv & (1 << w))) pool.push({ c: 'gun', k: w, wt: 1.6 });
+  // (guns are not sold or given as free picks: they are found on the map)
   for (const k in WMODS) pool.push({ c: 'wmod', k, wt: 1 });
   for (const k in ABILITIES) if (!b.abil.includes(k)) pool.push({ c: 'abil', k, wt: b.abil.includes(null) ? 1.3 : 0.6 });
   if (b.abil.some(a => a)) for (const k in AMODS) pool.push({ c: 'amod', k, wt: 1.2 });
@@ -675,7 +677,10 @@ function toShop() {
   }
   cast(scores());
   const next = G.round + 1;
-  for (const e of G.ents.values()) if (e.ws) { send(e.ws, { t: 'shop', ms: RG.shopMs, next, of: G.rounds, kind: roundKind(next) }); sendRg(e); }
+  // is the coming round the double gold round? (decided now, so the shop can say so)
+  G.gold2Next = !G.goldDone && next < G.rounds && Math.random() < (RG.goldChance[next - 1] ?? 1);
+  if (G.gold2Next) G.goldDone = true;
+  for (const e of G.ents.values()) if (e.ws) { send(e.ws, { t: 'shop', ms: RG.shopMs, next, of: G.rounds, kind: roundKind(next), gold2: G.gold2Next }); sendRg(e); }
 }
 // A Goober uses the ability in slot s (0 = Q, 1 = E), looking along d.
 function useAbility(e, s, d, now) {
@@ -840,7 +845,7 @@ function joinRoom(ws, room) {
   if (!G.hostId) G.hostId = ent.id;
   send(ws, { t: 'welcome', id: ent.id, code: G.code, phase: G.phase, settings: G.settings, saved: SAVED, urls: lanUrls(), host: G.hostId });
   cast(roster());
-  if (G.phase === 'shop') { ent.rg.need = G.round + 1 >= RG.classRound; rollOffers(ent); rollDraft(ent); send(ws, { t: 'shop', ms: Math.max(0, G.phaseUntil - Date.now()), next: G.round + 1, of: G.rounds, kind: roundKind(G.round + 1) }); sendRg(ent); }
+  if (G.phase === 'shop') { ent.rg.need = G.round + 1 >= RG.classRound; rollOffers(ent); rollDraft(ent); send(ws, { t: 'shop', ms: Math.max(0, G.phaseUntil - Date.now()), next: G.round + 1, of: G.rounds, kind: roundKind(G.round + 1), gold2: G.gold2Next }); sendRg(ent); }
   if (G.phase === 'playing') {
     resetForSpawn(ent); placeAtSpawn(ent);
     send(ws, roundMsg(ent));
