@@ -84,11 +84,11 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
 - **The shop** opens for 30 seconds before every round (press "I am ready" to skip the wait when everyone is done).
   It offers six things, different for each Goober, and new offers cost 25 gold:
   - **Guns** (90 gold).
-  - **Gun modifiers** (110): go on one gun, two per gun. Rapid Fire, Heavy Rounds, Lucky Shots, Leech, Big Bang, Steady Aim.
+  - **Gun modifiers** (110): go on one gun, three different ones per gun, and the same one again stacks. Rapid Fire, Heavy Rounds, Lucky Shots, Leech, Big Bang, Steady Aim.
   - **Abilities** (140): two slots, **Q** and **E**. Zoom Dash, Blink, Mega Leap, Snack Break, Bubble, Bonk Wave, Frenzy, Big Bomb.
     Buying one for a full slot replaces what was there.
-  - **Ability modifiers** (90): go on one ability, two per ability. Quick, Mighty, Soothing.
-  - **Augments** (160): change your Goober. Thick Skin, Zoomy Legs, Regrow, Spiky, Gold Magnet, Glass Cannon, Vampire,
+  - **Ability modifiers** (90): go on one ability, three different ones per ability, and the same one again stacks. Quick, Mighty, Soothing.
+  - **Augments** (160): change your Goober, and stack when you get one again. Thick Skin, Zoomy Legs, Regrow, Spiky, Gold Magnet, Glass Cannon, Vampire,
     Second Wind, Air Hop, Parting Gift, Fidgety, Gremlin Hunter.
 - **Little permanent bonuses** (glowing icons on the map): +6 max health, +2% speed, +3% damage, +3% fire speed, +3% jump.
 - **Your build** is shown next to the shop, and under the scores when you hold **Tab** in a round. The corner of the

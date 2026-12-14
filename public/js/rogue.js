@@ -1,11 +1,14 @@
 // Rogue-like mode screens: the shop between rounds, your Goober's build, and the little in-round HUD.
 import { WEAPONS, GUN_COUNT } from '/shared/constants.js';
-import { RG, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, KIND_NAME, bodyStats, gunFor, abilityFor, offerInfo } from '/shared/rogue.js';
+import { RG, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, KIND_NAME, bodyStats, gunFor, abilityFor, offerInfo, stacks, augCount } from '/shared/rogue.js';
 import { $, esc, show } from './ui.js';
 import { sfx } from './audio.js';
 
 const pct = v => (v >= 1 ? '+' : '') + Math.round((v - 1) * 100) + '%';
-const chip = (I, extra = '') => `<span class="chip" title="${esc(I.desc)}">${I.icon} ${esc(I.name)}${extra}</span>`;
+const chip = (I, n = 1) => `<span class="chip" title="${esc(I.desc)}">${I.icon} ${esc(I.name)}${n > 1 ? ' <b>×' + n + '</b>' : ''}</span>`;
+const chips = (list, T) => stacks(list).map(([k, n]) => chip(T[k], n)).join('');
+// what the chooser button says about putting modifier k on a list that already holds some
+const slotNote = (list, k, limit, T) => { const st = stacks(list); return (list || []).includes(k) ? ' (stacks)' : st.length >= limit ? ` (replaces ${T[st[0][0]].name}${st[0][1] > 1 ? ' ×' + st[0][1] : ''})` : ''; };
 
 // Everything your Goober has: numbers, guns with their modifiers, abilities with theirs, augments.
 export function buildHtml(rg) {
@@ -13,16 +16,16 @@ export function buildHtml(rg) {
   let guns = '';
   for (let w = 0; w < GUN_COUNT; w++) {
     if (!(rg.inv & (1 << w))) continue;
-    const W = WEAPONS[w], G = gunFor(w, b, false), mods = (b.mods[w] || []).map(k => chip(WMODS[k])).join('') || '<span class="none">no modifiers</span>';
+    const W = WEAPONS[w], G = gunFor(w, b, false), mods = chips(b.mods[w], WMODS) || '<span class="none">no modifiers</span>';
     guns += `<div class="brow"><b>${W.icon} ${esc(W.silly)}</b><small>${Math.round(G.dmg * (G.pellets || 1))} dmg · ${(1 / G.cd).toFixed(1)}/s</small><div>${mods}</div></div>`;
   }
   const abil = [0, 1].map(s => {
     const k = b.abil[s], key = s ? 'E' : 'Q';
     if (!k) return `<div class="brow"><b><kbd>${key}</kbd> empty</b><small>buy an ability in the shop</small></div>`;
-    const A = abilityFor(k, b), mods = (b.amods[k] || []).map(m => chip(AMODS[m])).join('') || '<span class="none">no modifiers</span>';
+    const A = abilityFor(k, b), mods = chips(b.amods[k], AMODS) || '<span class="none">no modifiers</span>';
     return `<div class="brow"><b><kbd>${key}</kbd> ${A.icon} ${esc(A.name)}</b><small>${esc(A.desc)} · every ${A.cd.toFixed(1)} s</small><div>${mods}</div></div>`;
   }).join('');
-  const augs = b.augs.map(k => chip(AUGMENTS[k])).join('') || '<span class="none">none yet</span>';
+  const augs = chips(b.augs, AUGMENTS) || '<span class="none">none yet</span>';
   const found = STATS.map((S, i) => b.stats[i] && S.key !== 'reroll' ? `<span class="chip">${S.icon} ×${b.stats[i]}</span>` : '').join('') || '<span class="none">none yet - look for glowing icons on the map</span>';
   return `<div class="bstats"><span>❤️ ${st.maxHp}</span><span>👟 ${pct(st.speed)}</span><span>💪 ${pct(st.dmg)}</span><span>⚡ ${pct(st.rate)}</span><span>🦘 ${pct(st.jump)}</span></div>
     <h4>Guns</h4>${guns}<h4>Abilities</h4>${abil}<h4>Augments</h4><div class="chips">${augs}</div><h4>Found on the map</h4><div class="chips">${found}</div>`;
@@ -49,13 +52,15 @@ export function initShop(h) {
 }
 export function resetShop() { pick = null; }
 
+let own = null; // my build, so a card can say "you have 2"
 const card = (o, i, cls, foot, picked) => {
-  const I = offerInfo(o);
-  return `<div class="offer ${o.c} ${cls} ${picked ? 'picked' : ''}" data-i="${i}"><em>${I.tag}</em><span>${I.icon}</span><b>${esc(I.name)}</b><small>${esc(I.desc)}</small><i>${foot}</i></div>`;
+  const I = offerInfo(o), have = o.c === 'aug' && own ? augCount(own, o.k) : 0;
+  return `<div class="offer ${o.c} ${cls} ${picked ? 'picked' : ''}" data-i="${i}"><em>${I.tag}${have ? ' · you have ' + have : ''}</em><span>${I.icon}</span><b>${esc(I.name)}</b><small>${esc(I.desc)}</small><i>${foot}</i></div>`;
 };
 export function renderShop(S) {
   const rg = S.rg; if (!rg) return;
   const b = rg.b, n = S.shopNext || {}, draft = rg.draft || [], taken = draft.some(o => o.sold);
+  own = b;
   $('shopTitle').textContent = `Round ${n.next || '?'} of ${n.of || RG.rounds}: ${KIND_NAME[n.kind] || ''}`;
   // the free pick: one of three
   $('draftTitle').textContent = taken ? '🎁 Free pick taken!' : '🎁 Free pick: choose ONE of these';
@@ -69,12 +74,12 @@ export function renderShop(S) {
     const I = offerInfo(po);
     if (pick.c === 'wmod') {
       ph = `Put <b>${I.icon} ${esc(I.name)}</b> on which gun? ` + WEAPONS.map((W, w) => !(rg.inv & (1 << w)) ? '' :
-        `<button class="mini" data-to="${w}" ${(b.mods[w] || []).includes(po.k) ? 'disabled' : ''}>${W.icon} ${esc(W.silly)}${(b.mods[w] || []).length >= RG.modsPerGun ? ' (replaces oldest)' : ''}</button>`).join('');
+        `<button class="mini" data-to="${w}">${W.icon} ${esc(W.silly)}${slotNote(b.mods[w], po.k, RG.modsPerGun, WMODS)}</button>`).join('');
     } else if (pick.c === 'abil') {
       ph = `Put <b>${I.icon} ${esc(I.name)}</b> on which key? ` + [0, 1].map(s => `<button class="mini" data-to="${s}">${s ? 'E' : 'Q'}${b.abil[s] ? ' (replaces ' + esc(ABILITIES[b.abil[s]].name) + ')' : ' (empty)'}</button>`).join('');
     } else {
       ph = `Put <b>${I.icon} ${esc(I.name)}</b> on which ability? ` + b.abil.filter(k => k).map(k =>
-        `<button class="mini" data-to="${k}" ${(b.amods[k] || []).includes(po.k) ? 'disabled' : ''}>${ABILITIES[k].icon} ${esc(ABILITIES[k].name)}${(b.amods[k] || []).length >= RG.modsPerAbility ? ' (replaces oldest)' : ''}</button>`).join('');
+        `<button class="mini" data-to="${k}">${ABILITIES[k].icon} ${esc(ABILITIES[k].name)}${slotNote(b.amods[k], po.k, RG.modsPerAbility, AMODS)}</button>`).join('');
     }
   } else pick = null;
   $('shopPick').innerHTML = ph; show('shopPick', !!ph);

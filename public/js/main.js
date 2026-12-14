@@ -5,7 +5,7 @@ import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MI
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { HordeView } from './horde.js';
 import * as RUI from './rogue.js';
-import { RG, ABILITIES, STATS, KIND_NAME, bodyStats, gunFor, abilityFor } from '/shared/rogue.js';
+import { RG, ABILITIES, STATS, KIND_NAME, bodyStats, gunFor, abilityFor, augCount } from '/shared/rogue.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE, setDetail } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
 import { FX, CONFETTI } from './fx.js';
@@ -902,7 +902,7 @@ function tryFire(now) {
     fx.tracer(mz.x, mz.y, mz.z, ex, ey, ez, W.color);
     if (target) {
       const head = !target.isMob && ey > target.y + (target.flags & 64 ? 0.72 : 1.37);
-      const lucky = W.crit && Math.random() < W.crit ? 2 : 1, hunt = target.isMob && S.rg && S.rg.b.augs.includes('hunter') ? 1.4 : 1;
+      const lucky = W.crit && Math.random() < W.crit ? 2 : 1, hunt = target.isMob && S.rg ? Math.pow(1.4, augCount(S.rg.b, 'hunter')) : 1;
       hits.set(target.id, (hits.get(target.id) || 0) + W.dmg * (head ? 1.5 : 1) * lucky * hunt);
       fx.burst(ex, ey, ez, 4, CONFETTI, 3, 0.4, 0.08);
     } else if (wall) fx.burst(ex, ey, ez, 3, [0xffffff, 0xdddddd], 2.5, 0.3, 0.07);

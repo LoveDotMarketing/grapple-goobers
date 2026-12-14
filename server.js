@@ -12,7 +12,7 @@ import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from 
 import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
-import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, newBuild, bodyStats, gunFor, abilityFor } from './shared/rogue.js';
+import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -127,7 +127,7 @@ function makeEnt(name, look, bot, ws) {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, onGround: false, grapple: null, grappleT: 0,
     hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0],
     kills: 0, deaths: 0, wins: 0, total: 0, dmg: 0, respawnAt: 0, safeUntil: 0, lastFire: 0, nextFire: 0, ai: null,
-    rg: G.rogue ? newBuild() : null, rs: 0, abilAt: [0, 0], frenzyUntil: 0, hurtAt: 0, regenAcc: 0, usedSecond: false, ready: false, rgDirty: false,
+    rg: G.rogue ? newBuild() : null, rs: 0, abilAt: [0, 0], frenzyUntil: 0, hurtAt: 0, regenAcc: 0, usedSecond: 0, ready: false, rgDirty: false,
   };
 }
 const roster = () => ({ t: 'roster', host: G.hostId, list: [...G.ents.values()].map(e => ({ id: e.id, name: e.name, look: e.look, bot: e.bot, kills: e.kills, deaths: e.deaths, wins: e.wins, total: e.total, dmg: e.dmg, score: e.rg ? e.rg.score : 0, gold: e.rg ? e.rg.gold : 0 })) });
@@ -258,7 +258,7 @@ function nextRound() {
   const now = Date.now();
   G.warmUntil = now + 4000; G.endsAt = G.warmUntil + s.minutes * 60000;
   G.phase = 'playing';
-  for (const e of G.ents.values()) { e.alive = false; e.kills = 0; e.deaths = 0; e.dmg = 0; e.rs = 0; e.usedSecond = false; e.abilAt = [0, 0]; }
+  for (const e of G.ents.values()) { e.alive = false; e.kills = 0; e.deaths = 0; e.dmg = 0; e.rs = 0; e.usedSecond = 0; e.abilAt = [0, 0]; }
   for (const e of G.ents.values()) { resetForSpawn(e); placeAtSpawn(e); e.safeUntil = G.warmUntil + 1500; }
   if (G.mode === 'boss') { const b = spawnBoss(G); G.bossName = b.name; if (G.ffa) b.hp = b.maxHp = Math.round(b.maxHp * 0.5); } // Goobers are busy with each other too
   else if (G.mode === 'horde') { startHorde(G, now); if (G.rogue) G.horde.wave = Math.max(0, G.round / 2 - 1); } // later horde rounds start on a later wave
@@ -350,8 +350,8 @@ function damage(e, byId, amt, w) {
   e.hp -= amt; e.hurtAt = now;
   const k0 = G.ents.get(byId);
   if (e.rg) {
-    if (w === -2 && e.rg.augs.includes('thorns')) { const mob = G.mobs.find(o => o.id === byId); if (mob) hurtMob(G, mob, e.id, 20, -5, mobApi); } // Spiky
-    if (e.hp <= 0 && !e.usedSecond && e.rg.augs.includes('second')) { e.usedSecond = true; e.hp = 1; e.safeUntil = now + 2000; cast({ t: 'abil', id: e.id, k: 'second' }); } // Second Wind
+    if (w === -2 && augCount(e.rg, 'thorns')) { const mob = G.mobs.find(o => o.id === byId); if (mob) hurtMob(G, mob, e.id, 20 * augCount(e.rg, 'thorns'), -5, mobApi); } // Spiky
+    if (e.hp <= 0 && e.usedSecond < augCount(e.rg, 'second')) { e.usedSecond++; e.hp = 1; e.safeUntil = now + 2000; cast({ t: 'abil', id: e.id, k: 'second' }); } // Second Wind
   }
   if (k0 && k0 !== e && k0.rg) onDealt(k0, amt, w);
   cast({ t: 'dmg', to: e.id, by: byId, a: amt, hp: Math.max(0, e.hp) });
@@ -361,7 +361,8 @@ function damage(e, byId, amt, w) {
     if (k && k !== e) { k.kills++; k.total++; award(k, RG.player.score, RG.player.gold); }
     cast({ t: 'kill', k: byId, v: e.id, w });
     cast(scores());
-    if (e.rg && e.rg.augs.includes('gift')) explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 90, radius: 6, noSelf: true }); // Parting Gift
+    const gifts = augCount(e.rg, 'gift');
+    if (gifts) explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 90 * gifts, radius: Math.min(12, 5 + gifts), noSelf: true }); // Parting Gift
   }
 }
 
@@ -369,7 +370,7 @@ function damage(e, byId, amt, w) {
 function spawnProj(owner, w, o, d, E) {
   const W = E || WEAPONS[w];
   const p = { id: G.nextProj++, by: owner.id, w, x: o[0], y: o[1], z: o[2], vx: d[0] * W.speed, vy: d[1] * W.speed + (W.grav ? 3 : 0), vz: d[2] * W.speed, t: 0, grav: W.grav || 0, fuse: W.fuse, rest: false };
-  if (E) { p.dmg = E.dmg; p.radius = E.radius; p.crit = E.crit; p.leech = E.leech; p.hunter = !!(owner.rg && owner.rg.augs.includes('hunter')); }
+  if (E) { p.dmg = E.dmg; p.radius = E.radius; p.crit = E.crit; p.leech = E.leech; p.hunter = Math.pow(1.4, augCount(owner.rg, 'hunter')); }
   G.projs.push(p);
   cast({ t: 'proj', id: p.id, by: p.by, w, o: [r2(p.x), r2(p.y), r2(p.z)], v: [r2(p.vx), r2(p.vy), r2(p.vz)] });
 }
@@ -401,7 +402,7 @@ function explode(p) {
     if (!m.alive) continue;
     const cx = Math.max(m.x - m.r, Math.min(m.x + m.r, p.x)), cy = Math.max(m.y, Math.min(m.y + m.h, p.y)), cz = Math.max(m.z - m.r, Math.min(m.z + m.r, p.z));
     const d = Math.hypot(cx - p.x, cy - p.y, cz - p.z);
-    if (d < W.radius) hurtMob(G, m, p.by, Math.max(8, W.dmg * Math.pow(1 - d / W.radius, 0.8)) * botMul * (p.hunter ? 1.4 : 1), p.w, mobApi);
+    if (d < W.radius) hurtMob(G, m, p.by, Math.max(8, W.dmg * Math.pow(1 - d / W.radius, 0.8)) * botMul * (p.hunter || 1), p.w, mobApi);
   }
 }
 
@@ -510,7 +511,7 @@ function offerPool(e) {
   for (const k in WMODS) pool.push({ c: 'wmod', k, wt: 1 });
   for (const k in ABILITIES) if (!b.abil.includes(k)) pool.push({ c: 'abil', k, wt: b.abil.includes(null) ? 1.3 : 0.6 });
   if (b.abil.some(a => a)) for (const k in AMODS) pool.push({ c: 'amod', k, wt: 1.2 });
-  for (const k in AUGMENTS) if (!b.augs.includes(k)) pool.push({ c: 'aug', k, wt: 0.9 });
+  for (const k in AUGMENTS) pool.push({ c: 'aug', k, wt: b.augs.includes(k) ? 0.6 : 0.9 }); // one you already have can turn up again: it stacks
   return pool;
 }
 // n different things from the pool, skipping anything in `not`
@@ -532,21 +533,15 @@ function grant(e, o, to) {
   if (o.c === 'gun') { if (e.inv & (1 << o.k)) return false; e.inv |= 1 << o.k; }
   else if (o.c === 'wmod') {
     if (!Number.isInteger(to) || to < 0 || to >= GUN_COUNT || !(e.inv & (1 << to))) return false;
-    const l = b.mods[to] || (b.mods[to] = []);
-    if (l.includes(o.k)) return false;
-    if (l.length >= RG.modsPerGun) l.shift(); // a full gun drops its oldest modifier
-    l.push(o.k);
+    addMod(b.mods[to] || (b.mods[to] = []), o.k, RG.modsPerGun); // the same one again stacks; a 4th kind pushes out the oldest
   } else if (o.c === 'abil') {
     if ((to !== 0 && to !== 1) || b.abil.includes(o.k)) return false;
     if (b.abil[to]) delete b.amods[b.abil[to]]; // the old ability and its modifiers are gone
     b.abil[to] = o.k;
   } else if (o.c === 'amod') {
     if (typeof to !== 'string' || !b.abil.includes(to)) return false;
-    const l = b.amods[to] || (b.amods[to] = []);
-    if (l.includes(o.k)) return false;
-    if (l.length >= RG.modsPerAbility) l.shift();
-    l.push(o.k);
-  } else if (o.c === 'aug') { if (b.augs.includes(o.k)) return false; b.augs.push(o.k); }
+    addMod(b.amods[to] || (b.amods[to] = []), o.k, RG.modsPerAbility);
+  } else if (o.c === 'aug') b.augs.push(o.k); // augments stack
   else return false;
   return true;
 }
@@ -666,7 +661,7 @@ function tickRoom(now, dt) {
         try { updateBot(e, G, dt, now, live, botApi); } catch (err) { console.error('bot error', err); }
       }
       if (e.rg) {
-        if (e.rg.augs.includes('regen') && now - e.hurtAt > 4000) { e.regenAcc += 4 * dt; if (e.regenAcc >= 1) { e.regenAcc -= 1; heal(e, 1); } } // Regrow
+        if (augCount(e.rg, 'regen') && now - e.hurtAt > 4000) { e.regenAcc += 4 * augCount(e.rg, 'regen') * dt; if (e.regenAcc >= 1) { e.regenAcc -= 1; heal(e, 1); } } // Regrow
         if (e.rgDirty && now - (e.rgAt || 0) > 400) { e.rgAt = now; sendRg(e); }
       }
     }
@@ -807,7 +802,7 @@ function onMessage(ws, m) {
     case 'shot': {
       const W = WEAPONS[m.w] && e.rg ? gunFor(m.w, e.rg, now < e.frenzyUntil + 300) : WEAPONS[m.w];
       if (!e.alive || G.phase !== 'playing' || now < G.warmUntil || !W || W.kind !== 'hit' || !(e.inv & (1 << m.w))) return;
-      const hunter = e.rg && e.rg.augs.includes('hunter') ? 1.4 : 1;
+      const hunter = Math.pow(1.4, augCount(e.rg, 'hunter'));
       if (now - e.lastFire < W.cd * 700) { // too soon for a new trigger pull: only the rest of a burst may pass
         if (!W.burst || e.burstW !== m.w || e.burstN >= W.burst) return;
         e.burstN++;
