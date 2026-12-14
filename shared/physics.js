@@ -7,12 +7,14 @@ export const RUN = 8.5, JUMP = 9, GRAV = 26, AIR = 22, ZIP = 30, GRAPPLE_RANGE =
 export const DUCK_H = 1.1, DUCK_EYE = 0.62, DUCK_SPEED = 0.5, SLIDE_MIN = 10.5, SLIDE_END = 5, SLIDE_FRIC = 6, SLIDE_STEER = 7;
 // wall jump: push away from the wall, speed upwards, seconds before the next one, how close the wall must be
 export const WALL_PUSH = 8, WALL_UP = 9.5, WALL_CD = 0.45, WALL_REACH = 0.32;
+export const ICE_GRIP = 1.4; // how quickly you can change speed on ice (on ground it is 12)
 const EPS = 0.001;
 
 // Box flags (map.boxes[i].f): 1 = decoration (no collision), 2 = glows (unlit), 4 = gone (blown up),
 // 8 = can never be broken (a platform a collectible stands on), 16 = ground (dirt and rock: tougher to dig),
-// 32 = rubble (left by a collapse), 64 = anchored (floats on purpose: sky pads and the like never fall down)
-export const F_DECO = 1, F_GLOW = 2, F_GONE = 4, F_SAFE = 8, F_GROUND = 16, F_RUBBLE = 32, F_ANCHOR = 64;
+// 32 = rubble (left by a collapse), 64 = anchored (floats on purpose: sky pads and the like never fall down),
+// 128 = ice (made by frost patching up something that was blown apart; slippery, melts), 256 = wood (burns)
+export const F_DECO = 1, F_GLOW = 2, F_GONE = 4, F_SAFE = 8, F_GROUND = 16, F_RUBBLE = 32, F_ANCHOR = 64, F_ICE = 128, F_WOOD = 256;
 
 export class World {
   constructor(map) {
@@ -244,7 +246,7 @@ function wallNormal(w, p, inp) {
 //    stepPlayer also keeps: duck (crouched), sliding, h (current height), wallT (seconds until the next wall jump),
 //    wallN / wallK (the last wall kicked off)
 // inp: { wx, wz (wish direction, length <= 1), jump, speed, jumpMul, grav, hang, crouch, jumpPress (jump was just pressed),
-//        airJumps (extra jumps allowed in mid-air), airOk (false = this press may not be an air hop) }
+//        airJumps (extra jumps allowed in mid-air), airOk (false = this press may not be an air hop), ice (standing on ice: you slide) }
 export function stepPlayer(w, p, inp, dt) {
   const maxSp = RUN * (inp.speed || 1);
   // crouching makes you shorter; you only stand back up when there is room for your head
@@ -281,6 +283,9 @@ export function stepPlayer(w, p, inp, dt) {
         const k = sp > 0 ? Math.max(0, sp - SLIDE_FRIC * dt) / sp : 0;
         p.vx *= k; p.vz *= k;
         if (sp * k < SLIDE_END) p.sliding = false;
+      } else if (inp.ice) { // on ice: hardly any grip, so you keep sliding and turn slowly (speed is kept, not capped)
+        const k = Math.min(1, ICE_GRIP * dt), sp0 = Math.hypot(p.vx, p.vz), top = Math.max(maxSp * (p.duck ? DUCK_SPEED : 1), sp0 * Math.pow(0.75, dt));
+        p.vx += (inp.wx * top - p.vx) * k; p.vz += (inp.wz * top - p.vz) * k;
       } else {
         const k = Math.min(1, 12 * dt), top = maxSp * (p.duck ? DUCK_SPEED : 1);
         p.vx += (inp.wx * top - p.vx) * k; p.vz += (inp.wz * top - p.vz) * k;

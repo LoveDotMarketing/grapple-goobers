@@ -410,6 +410,7 @@ export function updateBot(b, G, dt, now, live, api) {
     jumpMul: now < b.boosts[1] ? BOOST_MUL[1] : 1,
     grav: now < b.boosts[2] ? BOOST_MUL[2] : 1,
     hang: false,
+    ice: now < (b.slipUntil || 0), // on ice: slides
   }, dt);
   if (had && !b.grapple) ai.path = null;
 

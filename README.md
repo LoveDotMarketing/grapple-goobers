@@ -167,6 +167,41 @@ What breaks the map in Rogue-like mode:
 | ☄️ Meteor Landing | Lands with a crater |
 | ⛈️ Storm Caller | Every strike leaves a scorched pit |
 
+## Fire, water and ice
+
+Fire, water and ice lie on the map in 2 m squares (on any floor: streets, roofs, tunnels) and fight each other:
+
+| When... | ...then |
+| --- | --- |
+| There is more fire than water and ice | Ice melts into water and the water boils away as steam; the fire is weakened doing it |
+| There is more water and ice than fire | The fire goes out (a puff of steam) |
+| Fresh ice meets less water | The water freezes |
+| Water meets less ice | The ice melts faster |
+| Left alone | Ice melts into water, water dries up slowly and runs down into craters, holes and the sewers, fire dies down |
+| Fire reaches wood (crates, benches, beams) | It keeps burning, spreads to wood next to it and burns the wood away |
+| A strong fire sits somewhere | It slowly eats a hole in the floor under it |
+| Lightning hits someone standing in water | The whole puddle (or the sewer channel) is electrified for a moment and zaps everyone in it |
+| Enough ice lands right by something that was blown up | The broken bits are patched back with ice blocks: walk on them, they melt later into water |
+| An explosion goes off | It throws water out, shatters ice, and blows small fires out |
+
+What it does to you (and bots and gremlins):
+
+- **Fire** sets you alight.
+- **Water** makes you **Wet** for a few seconds: you cannot catch fire, but lightning hurts you 50% more.
+- **Wet and chilled at once: Frozen solid** for a moment. Goobers can barely move; gremlins stop dead.
+- **Ice is slippery:** Goobers and bots slide (slow to get going, slow to stop); gremlins stumble along at 60% speed.
+- **Electrified water** zaps anyone standing in it.
+
+Where it comes from: Hot Shots, Dragon's Breath, Napalm and Comet Trail leave real fire; Brain Freeze and Cryo Rounds ice the
+floor where they hit; every kind of lightning runs through water; Burning and Frosty gremlins and giants leave fire or ice in
+their footsteps and Shocking ones electrify water they stand in; the sewer channels and pools are real water. Elementalists
+leave 40% more (70% once upgraded). Two new abilities:
+
+| Ability | What it does |
+| --- | --- |
+| 💦 Water Balloon | Lob a balloon that soaks everything where it bursts: fires go out, enemies get Wet |
+| 🧊 Cold Snap | Everything within 7 m freezes: water turns to ice, fires go out, enemies are chilled, and blown-up bits nearby are patched with ice |
+
 ## Horde rounds
 
 Turn on **Horde rounds** in the lobby (every other round, or every round). Everyone - bots too - is on one

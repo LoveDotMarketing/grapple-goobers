@@ -31,6 +31,8 @@ const PLACE = ['Plaza', 'Town', 'Heights', 'Junction', 'Yard', 'District', 'Gard
 const CRATES = [0xc68642, 0xb5651d, 0xd9a05b, 0x8d6e63];
 const CARS = [0xff595e, 0xffca3a, 0x8ac926, 0x1982c4, 0x6a4c93, 0xff924c, 0xf15bb5];
 const WOOD = 0x9c6b3f;
+export const WOOD_COLORS = new Set([WOOD, ...CRATES]); // boxes in these colours are wood (crates, benches, posts): fire burns them
+export const WATER_COLOR = 0x2bd9ff; // glowing see-through boxes in this colour are water (sewer channels, pools)
 
 const shade = (c, k) => {
   const r = Math.min(255, Math.round(((c >> 16) & 255) * k)), g = Math.min(255, Math.round(((c >> 8) & 255) * k)), b = Math.min(255, Math.round((c & 255) * k));
@@ -659,7 +661,7 @@ export function generateMap(seed, size) {
   // ---------- the underground ----------
   // Solid ground in three layers (road surface, dirt, rock) with tunnels, rooms and ways down cut out of it.
   function underground() {
-    const dirt = shade(T.floor, 0.72), rock = 0x5b5566, conc = shade(T.walk, 0.8), lamp = 0xfff3b0, water = 0x2bd9ff;
+    const dirt = shade(T.floor, 0.72), rock = 0x5b5566, conc = shade(T.walk, 0.8), lamp = 0xfff3b0, water = WATER_COLOR;
     let ground = [[-0.6, 0, T.road], [-4, -0.6, dirt], [BED, -4, rock]].map(([y0, y1, c]) => ({ x0: -half, y0, z0: -half, x1: half, y1, z1: half, c, f: F_GROUND }));
     const voids = [], cuts = []; // voids: dug out of the ground; cuts: also cut out of whatever stands on top (holes to the surface)
     const V = (x0, y0, z0, x1, y1, z1, list = voids) => list.push({ x0: Math.min(x0, x1), y0: Math.min(y0, y1), z0: Math.min(z0, z1), x1: Math.max(x0, x1), y1: Math.max(y0, y1), z1: Math.max(z0, z1) });

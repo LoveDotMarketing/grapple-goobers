@@ -11,6 +11,18 @@ export function touch(G, m, e, now, api) {
   if (m.aff & A.burning) { e.burnUntil = now + 3000; e.burnDps = 6 * (m.dmgK || 1); e.burnBy = m.by || m.id; e.burnAcc = e.burnAcc || 0; api.cast({ t: 'status', id: e.id, k: 'burn', ms: 3000 }); }
   if (m.aff & A.frosty) { e.chillUntil = now + 2500; api.cast({ t: 'status', id: e.id, k: 'chill', ms: 2500 }); }
 }
+// Elemental gremlins and giants mark the map as they go: Burning leaves fire in its footsteps, Frosty leaves ice,
+// Shocking electrifies any water it stands in (which hurts Goobers in that water). size = how wide (1 gremlin, 2.5 giant)
+export function elementSteps(G, m, now, api, size) {
+  if (now < (m.stepAt || 0) || !api.fire) return;
+  m.stepAt = now + 550;
+  const pts = size > 1 ? [[0, 0], [size, 0], [-size, 0], [0, size], [0, -size]] : [[0, 0]];
+  for (const [dx, dz] of pts) {
+    if (m.aff & A.burning) api.fire(m.x + dx, m.y + 0.3, m.z + dz, 22, m.id);
+    if (m.aff & A.frosty) api.ice(m.x + dx, m.y + 0.3, m.z + dz, 20);
+  }
+  if (m.aff & A.shocking) api.zapped(m, m.id);
+}
 // n different random things from the gremlins' item pool, as a bit mask
 export function rollAffixes(n) {
   let mask = 0;
@@ -286,7 +298,8 @@ export function updateMobs(G, dt, now, live, api) {
     else {
       if (live) bossMove(G, m, dt, now, api); if (!m.act) laserStep(G, m, dt, now, live, api, BOSS_LASER);
       if ((m.aff & A.regen) && m.hp < m.maxHp && now - (m.hurtAt || 0) > 4000) { m.regenAcc += m.maxHp * 0.012 * dt; if (m.regenAcc >= 1) { const n = Math.floor(m.regenAcc); m.regenAcc -= n; m.hp = Math.min(m.maxHp, m.hp + n); } }
-      if ((m.aff & A.shocking) && live && now >= m.shockAt) { m.shockAt = now + 500; for (const e of G.ents.values()) if (e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.z - m.z) < m.r + 5 && e.y - m.y < m.h + 2) api.damage(e, m.id, 5 * skillOf(G).dmg, -7); }
+      if (m.aff && live) elementSteps(G, m, now, api, 2.5); // a Burning giant leaves fire in its footsteps, a Frosty one ice
+      if ((m.aff & A.shocking) && live && now >= m.shockAt) { m.shockAt = now + 500; for (const e of G.ents.values()) if (e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.z - m.z) < m.r + 5 && e.y - m.y < m.h + 2) api.damage(e, m.id, 5 * api.zapped(e, m.id) * skillOf(G).dmg, -7); }
     }
     m.yaw = turnTo(m.yaw, m.wantYaw, (m.mini ? 6 : 1.6) * dt);
   }

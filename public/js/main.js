@@ -8,6 +8,7 @@ import * as RUI from './rogue.js';
 import { RG, ABILITIES, STATS, CLASSES, KIND_NAME, bodyStats, gunFor, abilityFor, augCount, SLOTS, slotPrice, WMODS, AUGMENTS, POWERS } from '/shared/rogue.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE, setDetail } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
+import { ElemView } from './elements.js';
 import { FX, CONFETTI } from './fx.js';
 import { sfx, initAudio, setVolume } from './audio.js';
 import * as UI from './ui.js';
@@ -79,7 +80,7 @@ const S = {
   // monster rounds: mode is 'pvp' or 'boss', fx is this round's twist ('bonus' or 'minis')
   dip: 0, mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), spits: new Map(),
   // rogue-like: rg = my build as the server sent it, st = my numbers worked out from it
-  rogue: false, ffa: false, kind: '', rg: null, show: new Map(), status: new Map(), patches: [], portals: [], holes: [], chillUntil: 0, st: bodyStats(null), shopEnd: 0, shopNext: null, wishX: 0, wishZ: 0, skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
+  rogue: false, ffa: false, kind: '', rg: null, show: new Map(), status: new Map(), portals: [], holes: [], chillUntil: 0, st: bodyStats(null), shopEnd: 0, shopNext: null, wishX: 0, wishZ: 0, skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
 };
 const me = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false, grapple: null, grappleT: 0, yaw: 0, pitch: 0,
@@ -92,6 +93,7 @@ const send = o => { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(
 const r2 = v => Math.round(v * 100) / 100;
 const nameOf = id => { const p = S.roster.get(id); return p ? p.name : (S.mobNames.get(id) || '???'); };
 const volAt = (x, y, z) => { const d = Math.hypot(x - me.x, y - me.y, z - me.z); return Math.pow(clamp(1 - d / 95, 0, 1), 1.5); };
+const elemView = new ElemView(scene, fx, sfx, volAt); // fire, water and ice lying on the map
 
 // ---------------- title + lobby ----------------
 const title = UI.initTitle(look, load('gg_name', '') || UI.sillyName(), (name, lk) => {
@@ -353,17 +355,14 @@ function updatePowerFx(dt, t, now) {
       if (sh.souls && Math.random() < dt * (2 + sh.souls * 2.5)) { const a = Math.random() * 6.28; fx.spark(o.x + Math.cos(a) * 0.5, o.y + 0.3 + Math.random() * 1.2, o.z + Math.sin(a) * 0.5, 0, 1.6, 0, 0.8, 0.1 + sh.souls * 0.008, -2, Math.random() < 0.5 ? 0xc65bff : 0xff5fa2); }
     }
     for (const [id, st] of S.status) {
-      if (st.burn < now && st.chill < now && !(st.mark > now)) { S.status.delete(id); continue; }
+      if (st.burn < now && st.chill < now && !(st.mark > now) && !(st.wet > now) && !(st.frozen > now)) { S.status.delete(id); continue; }
       const o = posOf(id); if (!o || o.alive === false) continue;
       const h = o.isMob ? o.h : 1.8, w = o.isMob ? o.r : 0.4;
       if (st.burn > now && Math.random() < dt * 26) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + Math.random() * h, o.z + (Math.random() - 0.5) * w * 2, 0, 2.2, 0, 0.45, 0.14, -4, Math.random() < 0.5 ? 0xff8a1f : 0xffd23f);
+      if (st.wet > now && Math.random() < dt * 14) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + h * (0.4 + Math.random() * 0.6), o.z + (Math.random() - 0.5) * w * 2, 0, -1, 0, 0.5, 0.08, 8, 0x2bd9ff); // dripping
+      if (st.frozen > now && Math.random() < dt * 40) fx.spark(o.x + (Math.random() - 0.5) * w * 2.2, o.y + Math.random() * h, o.z + (Math.random() - 0.5) * w * 2.2, 0, 0, 0, 0.3, 0.22, 0, Math.random() < 0.5 ? 0xd2f6ff : 0xffffff); // frozen solid
       if (st.mark > now && Math.random() < dt * 45) { const a = t * 7 + Math.random() * 0.6, rr = w + 0.35; fx.spark(o.x + Math.cos(a) * rr, o.y + h + 0.45, o.z + Math.sin(a) * rr, 0, -0.4, 0, 0.35, 0.17, 0, 0xff2b2b); } // Marked: a red ring spinning over its head
       if (st.chill > now && Math.random() < dt * 30) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + Math.random() * h, o.z + (Math.random() - 0.5) * w * 2, 0, -0.6, 0, 0.6, 0.1, 1, Math.random() < 0.5 ? 0x9bf6ff : 0xffffff);
-    }
-    for (let i = S.patches.length - 1; i >= 0; i--) {
-      const p = S.patches[i];
-      if (p.until < now) { S.patches.splice(i, 1); continue; }
-      if (Math.random() < dt * 9) fx.spark(p.x + (Math.random() - 0.5) * 1.4, p.y + 0.1, p.z + (Math.random() - 0.5) * 1.4, 0, 2.4, 0, 0.5, 0.16, -3, Math.random() < 0.6 ? 0xff5a3c : 0xffd23f);
     }
   }
   // black holes: a swirl of dark sparks falling inwards; if it is an enemy's and I am close, it drags me in too
@@ -479,7 +478,7 @@ function startRound(m) {
   S.rogue = !!m.rg; S.ffa = !!m.ffa; S.kind = m.kind || '';
   if (!S.rogue) { S.rg = null; S.st = bodyStats(null); }
   UI.setMaxHp(S.st.maxHp); UI.show('rgHud', S.rogue); if (S.rogue) RUI.hudBuild(S);
-  me.abilAt = [0, 0]; me.frenzyUntil = 0; S.status.clear(); S.patches.length = 0; S.portals.length = 0; for (const q of S.holes) if (q.mesh) scene.remove(q.mesh); S.holes.length = 0; S.chillUntil = 0;
+  me.abilAt = [0, 0]; me.frenzyUntil = 0; S.status.clear(); elemView.clear(); S.wetUntil = 0; S.frozenUntil = 0; S.portals.length = 0; for (const q of S.holes) if (q.mesh) scene.remove(q.mesh); S.holes.length = 0; S.chillUntil = 0;
   loadMap(m.map);
   for (const p of S.pickups) { scene.remove(p.g); p.dispose(); }
   S.pickups = m.pickups.map(a => { const p = makePickup({ k: a[0], t: a[1], x: a[2], y: a[3], z: a[4], on: !!a[5] }); scene.add(p.g); return p; });
@@ -674,11 +673,14 @@ const H = {
     if (me.alive && m.c === 4) { const d = Math.hypot(me.x - m.x, me.y - m.y, me.z - m.z); if (d < m.r * 2) S.shake = Math.min(1, S.shake + 0.6); }
   },
   status(m) { // someone is on fire or chilled for a while
-    const st = S.status.get(m.id) || { burn: 0, chill: 0, mark: 0 }; st[m.k] = performance.now() + m.ms; S.status.set(m.id, st);
-    if (m.id === S.id && m.k === 'mark') { UI.announce('', '🎯 You are marked: you take more damage!', 1200); return; }
-    if (m.id === S.id) { if (m.k === 'chill') { S.chillUntil = st.chill; UI.announce('', '❄️ Brain freeze! You are slowed', 1200); } else UI.announce('', '🔥 You are on fire!', 1200); }
+    const st = S.status.get(m.id) || { burn: 0, chill: 0, mark: 0, wet: 0, frozen: 0 }; st[m.k] = performance.now() + m.ms; S.status.set(m.id, st);
+    if (m.id !== S.id || !m.ms) return;
+    if (m.k === 'mark') UI.announce('', '🎯 You are marked: you take more damage!', 1200);
+    else if (m.k === 'chill') { S.chillUntil = st.chill; UI.announce('', '❄️ Brain freeze! You are slowed', 1200); }
+    else if (m.k === 'wet') { if (!(S.wetUntil > performance.now())) UI.announce('', '💧 You are wet: you cannot burn, but lightning hurts more', 1300); S.wetUntil = st.wet; }
+    else if (m.k === 'frozen') { S.frozenUntil = st.frozen; UI.announce('', '🧊 FROZEN SOLID!', 1000); sfx.nope(); }
+    else UI.announce('', '🔥 You are on fire!', 1200);
   },
-  patch(m) { if (S.patches.length < 160) S.patches.push({ x: m.x, y: m.y, z: m.z, until: performance.now() + m.ms }); },
   vortex(m) { // a Black Hole grenade: drags enemies in, then goes off
     S.holes.push({ x: m.x, y: m.y, z: m.z, until: performance.now() + m.ms, by: m.by });
     sfx.portal(Math.max(0.1, volAt(m.x, m.y, m.z)));
@@ -742,6 +744,7 @@ const H = {
     else if (m.k === 'charge') { sfx.roar(); if (o) UI.addFeed(`💢 <b>${esc(o.name)}</b> is CHARGING!`); if (me.alive) UI.announce('', '💢 A giant is charging! Get out of its way!', 1400); }
     else if (m.k === 'bcharge') { sfx.stomp(v * 0.6); fx.burst(m.x, (o ? o.y : 0) + 0.3, m.z, 14, [0x8a8070, 0xb0a090], 4, 0.6, 0.2); }
   },
+  elem(m) { elemView.apply(m); }, // fire, water and ice on the map changed
   bust(m) { // an explosion smashed some bits of the map
     if (!S.world || !S.map) return;
     let n = 0, x = 0, y = 0, z = 0;
@@ -787,6 +790,8 @@ const H = {
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.5, 10), new THREE.MeshLambertMaterial({ color: 0xf8f9fa })); body.rotation.x = Math.PI / 2;
       const nose = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.22, 10), new THREE.MeshLambertMaterial({ color: 0xff4d4d })); nose.rotation.x = Math.PI / 2; nose.position.z = 0.36;
       mesh.add(body, nose);
+    } else if (m.k === 'water') { // a Water Balloon
+      mesh = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 10), new THREE.MeshLambertMaterial({ color: 0x2bd9ff, transparent: true, opacity: 0.8 }));
     } else if (m.k === 'boulder') { // a chunk of building a giant threw
       mesh = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.1, 1.2), new THREE.MeshLambertMaterial({ color: 0x8a8070 })); mesh.rotation.set(Math.random() * 3, Math.random() * 3, 0);
     } else if (m.k === 'bomblet') mesh = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), new THREE.MeshBasicMaterial({ color: 0xff8a1f })); // a Cluster Rocket bomblet: big, bright and trailing sparks
@@ -798,6 +803,7 @@ const H = {
   boom(m) {
     const p = S.projs.get(m.id);
     if (p) { scene.remove(p.mesh); S.projs.delete(m.id); }
+    if (m.wet) { fx.burst(m.x, m.y + 0.3, m.z, 60, [0x2bd9ff, 0x9bf6ff, 0xffffff], 10, 1, 0.2); sfx.spit(volAt(m.x, m.y, m.z)); return; } // a Water Balloon bursts
     const W = WEAPONS[m.w];
     const blastR = m.r || W.radius; // rogue-like guns and abilities can have bigger blasts
     if (m.lucky) { fx.burst(m.x, m.y, m.z, 40, [0xffd23f, 0xffffff, 0x5be04a], 12, 1, 0.15); if (m.by === S.id) { sfx.crit(); UI.announce('', '🍀 Lucky shot! Double damage', 900); } } // a lucky rocket or grenade
@@ -1021,10 +1027,11 @@ function updateMe(dt, now) {
   stepPlayer(S.world, me, {
     wx, wz, jump: !!K.Space, jumpPress: !!K.Space && !me.jumpHeld, crouch: S.locked && !!(K.KeyC || (!S.rogue && K.KeyQ)),
     airJumps: S.st.airJumps, airOk: !gStart,
-    speed: (now < me.boosts[0] ? BOOST_MUL[0] : 1) * S.st.speed * (now < S.chillUntil ? 0.65 : 1), // chilled = slowed by Brain Freeze
-    jumpMul: (now < me.boosts[1] ? BOOST_MUL[1] : 1) * S.st.jump,
+    speed: (now < me.boosts[0] ? BOOST_MUL[0] : 1) * S.st.speed * (now < S.chillUntil ? 0.65 : 1) * (now < S.frozenUntil ? 0.3 : 1), // chilled = slowed by Brain Freeze; frozen = barely moving
+    jumpMul: (now < me.boosts[1] ? BOOST_MUL[1] : 1) * S.st.jump * (now < S.frozenUntil ? 0.4 : 1),
     grav: now < me.boosts[2] ? BOOST_MUL[2] : 1,
     hang: true,
+    ice: me.onGround && elemView.iceAt(me.x, me.y, me.z, S.world, S.map), // on ice: you slide
   }, dt);
   if (had && !me.grapple) me.grappleReady = now + 350 * S.st.grapple;
   if (wasGround && K.Space && me.vy > 4 && !had) sfx.jump();
@@ -1263,7 +1270,7 @@ function updateHud(now) {
     }
     if (S.rogue) RUI.hudCooldowns(now, me.abilAt, me.abilCd);
     { // what is protecting or boosting me right now
-      const tag = (me.safe && now > S.warmEnd + 1600 ? '🛡️ Nothing can hurt you ' : '') + (now < me.frenzyUntil ? `😤 FRENZY ${Math.ceil((me.frenzyUntil - now) / 1000)}s ` : '') + (now < S.chillUntil ? '❄️ Slowed ' : '');
+      const tag = (now < S.frozenUntil ? '🧊 FROZEN ' : '') + (now < S.wetUntil ? '💧 Wet ' : '') + (me.onGround && S.world && elemView.iceAt(me.x, me.y, me.z, S.world, S.map) ? '⛸️ Slippery ' : '') + (me.safe && now > S.warmEnd + 1600 ? '🛡️ Nothing can hurt you ' : '') + (now < me.frenzyUntil ? `😤 FRENZY ${Math.ceil((me.frenzyUntil - now) / 1000)}s ` : '') + (now < S.chillUntil ? '❄️ Slowed ' : '');
       if (tag !== S.buffHud) { S.buffHud = tag; $('buffs').textContent = tag; }
     }
     { // standing at a gamble machine: say what F does and what it costs
@@ -1308,6 +1315,7 @@ function frame(now) {
   updatePowerFx(dt, t, now);
   updateProjs(dt);
   for (const p of S.pickups) p.update(t);
+  elemView.update(dt, t);
   fx.update(dt);
   S.wm.update(t);
   updateCamera(dt, now, t);

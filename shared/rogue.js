@@ -76,6 +76,8 @@ export const ABILITIES = {
   wave: { name: 'Bonk Wave', icon: '🌊', cd: 12, where: 'server', desc: 'A blast around you: up to 70 damage within 6 m (never hurts you), and the walls around you are blown away' },
   frenzy: { name: 'Frenzy', icon: '😤', cd: 22, where: 'server', desc: '5 seconds of +40% damage and fire speed' },
   bomb: { name: 'Big Bomb', icon: '🧨', cd: 10, where: 'server', desc: 'Lob a bomb: up to 150 damage in a huge blast' },
+  splash: { name: 'Water Balloon', icon: '💦', cd: 9, where: 'server', desc: 'Lob a balloon that soaks everything where it bursts: fires go out and enemies get Wet (lightning hurts them 50% more; chill a wet enemy and it freezes solid)' },
+  freeze: { name: 'Cold Snap', icon: '🧊', cd: 14, where: 'server', desc: 'Everything within 7 m freezes: water turns to slippery ice, fires go out, enemies are chilled, and blown-up bits nearby are patched with ice' },
   dig: { name: 'Burrow', icon: '⛏️', cd: 12, where: 'server', desc: 'Blow a shaft straight down through the floor under you and drop into whatever is below' },
 };
 // ---- ability modifiers: go on ONE ability (three different ones per ability; the same one again stacks) ----
@@ -127,7 +129,7 @@ export const POWERS = {
 export const CLASSES = {
   bruiser: { name: 'Bruiser', icon: '🛡️', desc: '+40 max health and you take 15% less damage. Body powers (Orbitals, Meteor Landing, Static Field) are 50% stronger.' },
   speedster: { name: 'Speedster', icon: '🏃', desc: 'Run 15% faster with one extra air hop. Momentum counts double and your grapple reloads twice as fast.' },
-  pyro: { name: 'Elementalist', icon: '🧪', desc: 'Fire, frost and lightning powers are 40% stronger and last 50% longer. Your hits can burn even without Hot Shots.' },
+  pyro: { name: 'Elementalist', icon: '🧪', desc: 'Fire, frost and lightning powers are 40% stronger and last 50% longer, and the fire, water and ice you leave on the map is 40% more. Your hits can burn even without Hot Shots.' },
   sharp: { name: 'Sharpshooter', icon: '🎯', desc: '+20% gun damage, +10% lucky hits on every gun, and headshots do double damage instead of 1.5x.' },
   wizard: { name: 'Wizard', icon: '🧙', desc: 'Abilities are ready 25% sooner and 25% stronger, and every ability use sets off a small nova.' },
   tycoon: { name: 'Tycoon', icon: '💰', desc: '+50% gold, everything in the shop is 20% cheaper, and one extra re-roll every round.' },
@@ -137,7 +139,7 @@ export const CLASSES = {
 export const CLASS_UP = {
   bruiser: '+70 max health, 25% less damage taken, body powers 90% stronger',
   speedster: '25% faster, two extra air hops, Momentum counts triple, grapple reloads even faster',
-  pyro: 'Element powers 70% stronger and last twice as long, built-in Hot Shots is stronger',
+  pyro: 'Element powers 70% stronger and last twice as long, 70% more fire, water and ice on the map, built-in Hot Shots is stronger',
   sharp: '+35% gun damage, +20% lucky hits, headshots do 2.5x',
   wizard: 'Abilities 40% sooner and 45% stronger, a bigger nova on every ability',
   tycoon: '+90% gold, shop 35% cheaper, two extra re-rolls every round',

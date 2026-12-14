@@ -9,6 +9,7 @@ import { WebSocketServer } from 'ws';
 import { generateMap } from './shared/mapgen.js';
 import { World, stepProjectile, rayBox, PR, PH, EYE, DUCK_H, F_DECO, F_GONE, F_SAFE } from './shared/physics.js';
 import { initDestruct, carve, crater, chip, flushDestruct, navTick } from './server/destruct.js';
+import * as Elem from './server/elements.js';
 import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
 import { NavGrid, initBot, updateBot, botHurt, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
@@ -361,6 +362,7 @@ function nextRound() {
   buildPickups();
   // the map can be broken now; what collectibles stand on (and where letters turn up) cannot
   initDestruct(G, G.pickups.filter(p => p.y > -40 && !p.drop).map(p => ({ x: p.x, y: p.y, z: p.z })));
+  Elem.initElements(G); // fire, water and ice on the map
   G.projs = []; G.votes = new Map();
   const now = Date.now();
   G.warmUntil = now + 4000; G.endsAt = G.warmUntil + s.minutes * 60000;
@@ -510,12 +512,16 @@ function damage(e, byId, amt, w) {
 function spawnProj(owner, w, o, d, E) {
   const W = E || WEAPONS[w];
   const p = { id: G.nextProj++, by: owner.id, w, x: o[0], y: o[1], z: o[2], vx: d[0] * W.speed, vy: d[1] * W.speed + (W.grav ? 3 : 0), vz: d[2] * W.speed, t: 0, grav: W.grav || 0, fuse: W.fuse, rest: false };
-  if (E) { p.dmg = E.dmg; p.radius = E.radius; p.crit = E.crit; p.leech = E.leech; p.gm = E.gm || []; p.impact = p.gm.includes('g_impact'); p.noSelf = p.gm.includes('r_jet'); p.hunter = Math.pow(1.4, augCount(owner.rg, 'hunter')); }
+  if (E) { p.water = E.water; p.dmg = E.dmg; p.radius = E.radius; p.crit = E.crit; p.leech = E.leech; p.gm = E.gm || []; p.impact = p.gm.includes('g_impact'); p.noSelf = p.gm.includes('r_jet'); p.hunter = Math.pow(1.4, augCount(owner.rg, 'hunter')); }
   G.projs.push(p);
   cast({ t: 'proj', id: p.id, by: p.by, w, o: [r2(p.x), r2(p.y), r2(p.z)], v: [r2(p.vx), r2(p.vy), r2(p.vz)], k: E && E.look });
 }
 
 function explode(p) {
+  if (p.water) { // a Water Balloon: no bang, it soaks everything around (fires go out, enemies standing in it get Wet)
+    cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: p.water, wet: 1 });
+    Elem.splash(G, p.x, p.y, p.z, p.water, 100); return;
+  }
   if (p.gm && p.gm.length) {
     const owner0 = G.ents.get(p.by);
     if (Powers.onBlast(G, mobApi, p, Date.now())) { cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: 0.6 }); return; } // a black hole opens instead of a bang
@@ -533,6 +539,7 @@ function explode(p) {
   const W = { radius: p.radius || W0.radius, dmg: (p.dmg || W0.dmg) * lucky };
   cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: r2(W.radius), lucky: lucky > 1 ? 1 : undefined });
   // blow a crater in whatever is there (the bigger the blast, the bigger the hole); Bonk Wave only clears walls around you
+  Elem.blastElements(G, p.x, p.y, p.z, W.radius); // water is thrown out, ice shatters, small fires are blown out
   blastHole(p.x, p.y, p.z, W.radius, p.by, p.crater, p.ring);
   const owner = G.ents.get(p.by); // a bot's rockets and grenades hit as softly as its difficulty says
   const botMul = owner && owner.bot ? (SKILLS[G.settings.skill] || SKILLS.normal).dmg : 1;
@@ -650,6 +657,21 @@ function rubbleRain(e, x, y, z, pieces) {
   for (const t of [...G.ents.values()]) if (t !== e && t.alive && (G.mode === 'pvp' || G.ffa) && Math.hypot(t.x - x, t.y + 0.9 - y, t.z - z) < R) damage(t, e.id, dmg, -9);
   for (const m of G.mobs) if (m.alive && Math.hypot(m.x - x, m.y + m.h * 0.5 - y, m.z - z) < R + m.r) hurtMob(G, m, e.id, dmg, -9, mobApi);
 }
+// what the elements may do to people and gremlins
+const elemApi = {
+  cast: m => cast(m),
+  damage: (e, by, amt, w) => damage(e, by, amt, w),
+  hurtMob: (m, by, amt, w) => hurtMob(G, m, by, amt, w, mobApi),
+  occupied: r => destructApi.occupied(r),
+  // may fire / electrified water made by `owner` hurt t? Your own never hurts you; Goobers' hurts gremlins (and other Goobers in
+  // a fight between Goobers); gremlins' and giants' hurt Goobers only; nobody's (0) hurts everyone
+  hits(owner, t) {
+    if (!owner) return true;
+    const o = G.ents.get(owner);
+    if (o) return t !== o && (!!t.mob || G.mode === 'pvp' || G.ffa);
+    return !t.mob;
+  },
+};
 // Falling rubble lands: anything underneath gets squashed
 const destructApi = {
   cast: m => cast(m),
@@ -667,6 +689,10 @@ const destructApi = {
 const mobApi = {
   cast, damage, scores,
   hole: (x, y, z, r, ring, by) => mapHole(x, y, z, r, ring, by), // break the map (power blasts, lightning, giants, gremlins)
+  occupied: r => destructApi.occupied(r), // is anyone standing in this box? (ice never freezes somebody inside)
+  fire: (x, y, z, amt, by) => Elem.addFire(G, x, y, z, amt, by),
+  ice: (x, y, z, amt) => Elem.addIce(G, x, y, z, amt, mobApi),
+  zapped: (t, by) => Elem.zapped(G, t, by, elemApi), // lightning hit t: electrify their water; returns the damage multiplier (wet: 1.5)
   // a giant throws a chunk of building from (x, y, z) to land at (tx, ty, tz): it bursts on whatever it touches
   throwRock(m, x, y, z, tx, ty, tz) {
     const W3 = WEAPONS[3], g = W3.grav, dx = tx - x, dz = tz - z, d = Math.hypot(dx, dz), T = Math.min(1.9, Math.max(0.8, d / 24));
@@ -851,6 +877,11 @@ function useAbility(e, s, d, now) {
   else if (k === 'dash') { // smash a way through whatever is in front, at body height (never the floor)
     const l = Math.hypot(d[0], d[2]) || 1, dx = d[0] / l, dz = d[2] / l, len = 7 * Math.sqrt(P);
     for (let s = 0.4; s < len; s += 1.2) { const x = e.x + dx * s, z = e.z + dz * s; carve(G, { x0: x - 0.85, y0: e.y + 0.25, z0: z - 0.85, x1: x + 0.85, y1: e.y + 2.3, z1: z + 0.85 }); }
+  } else if (k === 'splash') { // a water balloon: lobbed, it bursts and soaks everything around (puts fires out, makes enemies Wet)
+    spawnProj(e, 3, [e.x + d[0] * 0.6, e.y + EYE + d[1] * 0.6 - 0.1, e.z + d[2] * 0.6], d, { ...WEAPONS[3], dmg: 0, radius: 0.5, speed: 24, fuse: 3, crit: 0, leech: 0, gm: ['g_impact'], look: 'water', water: 5 * Math.sqrt(P) * Elem.elemK(e) });
+  } else if (k === 'freeze') { // Cold Snap: everything around you freezes, enemies are chilled, and nearby damage is patched with ice
+    Elem.coldSnap(G, e.x, e.y, e.z, 7 * Math.sqrt(P), elemApi, P * Elem.elemK(e));
+    for (const t of [...G.ents.values(), ...G.mobs]) if (t !== e && t.alive && Math.hypot(t.x - e.x, t.z - e.z) < 8 && elemApi.hits(e.id, t)) { t.chillUntil = now + 3000; cast({ t: 'status', id: t.id, k: 'chill', ms: 3000 }); }
   } else if (k === 'dig') { // a shaft straight down
     const r = 1.1 * Math.sqrt(P), depth = 9 * P;
     const n = carve(G, { x0: e.x - r, y0: e.y - depth, z0: e.z - r, x1: e.x + r, y1: e.y + 0.3, z1: e.z + r });
@@ -946,6 +977,7 @@ function tickRoom(now, dt) {
         if (e.rgDirty && now - (e.rgAt || 0) > 400) { e.rgAt = now; sendRg(e); }
       }
     }
+    if (G.elem) Elem.tickElements(G, now, elemApi); // fire, water and ice (a few times a second)
     flushDestruct(G, now, destructApi); // send what got broken this tick, land what has been falling
     navTick(G); // bots and gremlins learn about new holes (only where something changed, a few tiles a tick)
     Powers.tick(G, mobApi, dt, now); // every round: fire and frost can also come from elite gremlins and giants in classic rounds
@@ -1032,6 +1064,7 @@ function joinRoom(ws, room) {
   if (G.phase === 'playing') {
     resetForSpawn(ent); placeAtSpawn(ent);
     send(ws, roundMsg(ent));
+    if (G.elem) send(ws, Elem.elemState(G)); // the fire, water and ice already lying around
     if (ent.rg) sendRg(ent);
     cast(spawnMsg(ent), ent.id);
   }

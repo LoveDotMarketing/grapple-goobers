@@ -7,7 +7,8 @@
 // and bedrock. Things that float on purpose (sky pads) are "anchored" and stay up.
 // Changes are collected and sent to everyone once a tick: { t: 'carve', from, rm, add, fall, fx }.
 import { subtract, overlaps } from '../shared/carve.js';
-import { F_DECO, F_GLOW, F_GONE, F_SAFE, F_GROUND, F_RUBBLE, F_ANCHOR } from '../shared/physics.js';
+import { F_DECO, F_GLOW, F_GONE, F_SAFE, F_GROUND, F_RUBBLE, F_ANCHOR, F_ICE, F_WOOD } from '../shared/physics.js';
+import { WOOD_COLORS } from '../shared/mapgen.js';
 
 const TOUCH = 0.04;          // boxes this close count as touching (holding each other up)
 const SEARCH = 1800;         // a structure bigger than this many boxes is assumed to be standing
@@ -20,8 +21,8 @@ const vol = b => (b.x1 - b.x0) * (b.y1 - b.y0) * (b.z1 - b.z0);
 // Set up for a new round (after G.map and G.world exist). spots = where collectibles are: [{ x, y, z }]
 export function initDestruct(G, spots) {
   const B = G.map.boxes, W = G.world;
-  const D = G.dest = { zones: [], chips: new Map(), deco: [], out: newOut(), later: [], boxesAt: B.length };
-  B.forEach((b, i) => { if ((b.f & F_DECO) && !(b.f & F_GONE)) D.deco.push(i); });
+  const D = G.dest = { zones: [], chips: new Map(), deco: [], out: newOut(), later: [], boxesAt: B.length, scars: [] };
+  B.forEach((b, i) => { if ((b.f & F_DECO) && !(b.f & F_GONE)) D.deco.push(i); else if (WOOD_COLORS.has(b.c) && !(b.f & F_DECO)) b.f |= F_WOOD; }); // wood burns
   // protect what collectibles stand on: a small platform is safe as a whole; on a big slab (the street, a roof)
   // only a column under the collectible is
   for (const p of spots) {
@@ -48,7 +49,8 @@ function near(W, s) {
   return W.boxesIn(b[o] - TOUCH, b[o + 1] - TOUCH, b[o + 2] - TOUCH, b[o + 3] + TOUCH, b[o + 4] + TOUCH, b[o + 5] + TOUCH).filter(t => t !== s);
 }
 
-// Cut box c ({ x0, y0, z0, x1, y1, z1 }) out of the map. opt: { color: dust colour, noFall: skip the collapse check }
+// Cut box c ({ x0, y0, z0, x1, y1, z1 }) out of the map. opt: { color: dust colour, noFall: skip the collapse check,
+// noScar: do not remember it (scars are what frost can patch back up with ice; see patchScars) }
 // Returns how many boxes were changed.
 export function carve(G, c, opt = {}) {
   const D = G.dest, W = G.world, B = G.map.boxes;
@@ -61,13 +63,17 @@ export function carve(G, c, opt = {}) {
   const hit = hitS.map(s => W.idx[s]);
   for (const i of D.deco) if (!(B[i].f & F_GONE) && overlaps(B[i], c)) hit.push(i);
   let n = 0, col = null;
-  const fresh = [];
+  const fresh = [], scar = [];
   const crowded = B.length > MAX_BOXES;
   for (const i of hit) {
     const b = B[i];
     if (!b || (b.f & (F_GONE | F_SAFE)) || !cuts.some(k => overlaps(b, k))) continue;
     let pieces = [b];
     for (const k of cuts) pieces = pieces.flatMap(p => overlaps(p, k) ? subtract(p, k) : [p]);
+    if (!opt.noScar && !(b.f & (F_DECO | F_ICE))) for (const k of cuts) { // what was blown away, for frost to fill in later
+      const x0 = Math.max(b.x0, k.x0), y0 = Math.max(b.y0, k.y0), z0 = Math.max(b.z0, k.z0), x1 = Math.min(b.x1, k.x1), y1 = Math.min(b.y1, k.y1), z1 = Math.min(b.z1, k.z1);
+      if (x1 - x0 > 0.2 && y1 - y0 > 0.2 && z1 - z0 > 0.2 && scar.length < 16) scar.push({ x0, y0, z0, x1, y1, z1 });
+    }
     remove(G, i);
     if (col === null && !(b.f & F_DECO)) col = b.c;
     for (const p of pieces) {
@@ -79,6 +85,7 @@ export function carve(G, c, opt = {}) {
   }
   if (!n) return 0;
   const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2, cz = (c.z0 + c.z1) / 2;
+  if (scar.length) { D.scars.push({ x: cx, y: cy, z: cz, r: Math.max(c.x1 - c.x0, c.z1 - c.z0) / 2 + 1, at: Date.now(), parts: scar }); if (D.scars.length > 200) D.scars.shift(); }
   D.out.area.push([c.x0, c.z0, c.x1, c.z1]);
   D.out.fx.push([r2(cx), r2(cy), r2(cz), r2(Math.min(4, Math.max(c.x1 - c.x0, c.y1 - c.y0) / 2)), opt.color || col || 0x888888]);
   if (!opt.noFall) settle(G, fresh, c);
@@ -104,7 +111,7 @@ export function chip(G, x, y, z, dmg) {
   const b = B[W.idx[s]];
   if (!b || (b.f & F_SAFE)) return false;
   const kx = Math.floor(x / CHIP), ky = Math.floor(y / CHIP), kz = Math.floor(z / CHIP), key = kx + ',' + ky + ',' + kz;
-  const need = b.f & F_GROUND ? 170 : b.f & F_RUBBLE ? 35 : 75;
+  const need = b.f & F_GROUND ? 170 : b.f & (F_RUBBLE | F_ICE) ? 35 : b.f & F_WOOD ? 45 : 75;
   const got = (D.chips.get(key) || 0) + dmg;
   if (got < need) { D.chips.set(key, got); if (D.chips.size > 6000) D.chips.delete(D.chips.keys().next().value); return false; }
   D.chips.delete(key);
@@ -165,6 +172,36 @@ function collapse(G, comp) {
   D.later.push({ at: Date.now() + ms, x0, z0, x1, z1, yTop: y1 - drop, yBot: y0 - drop, vsum, big: big.map(i => B[i]) });
 }
 
+// Frost patches up recent damage near (x, y, z): what explosions blew away comes back as ice (walkable; it melts later).
+// Only the bits nobody is standing in and nothing else has filled. Returns the indices of the new ice boxes.
+const SCAR_MS = 150000;
+export function patchScars(G, x, y, z, r, api, max = 12) {
+  const D = G.dest, W = G.world, now = Date.now(), made = [];
+  if (!D) return made;
+  for (let k = D.scars.length - 1; k >= 0 && made.length < max; k--) {
+    const s = D.scars[k];
+    if (now - s.at > SCAR_MS) { D.scars.splice(k, 1); continue; }
+    if (Math.hypot(s.x - x, s.z - z) > r + s.r || Math.abs(s.y - y) > r + s.r) continue;
+    D.scars.splice(k, 1);
+    for (const p of s.parts) {
+      if (made.length >= max) break;
+      if (W.hitBox(p.x0 + 0.05, p.y0 + 0.05, p.z0 + 0.05, p.x1 - 0.05, p.y1 - 0.05, p.z1 - 0.05) >= 0) continue; // something is there already
+      if (api.occupied(p)) continue; // never freeze somebody inside
+      const ice = { x0: r2(p.x0), y0: r2(p.y0), z0: r2(p.z0), x1: r2(p.x1), y1: r2(p.y1), z1: r2(p.z1), c: ICE_C, f: F_ICE };
+      made.push(addBox(G, ice));
+      D.out.area.push([ice.x0, ice.z0, ice.x1, ice.z1]);
+    }
+  }
+  if (made.length) D.out.fx.push([r2(x), r2(y), r2(z), r2(Math.min(4, r)), ICE_C]);
+  return made;
+}
+export const ICE_C = 0xb8ecff;
+// take a box out of the map on purpose (melted ice, burnt-up wood): like a carve of exactly that box, with no scar
+export function removeWhole(G, i) {
+  const b = G.map.boxes[i];
+  if (!b || (b.f & F_GONE)) return false;
+  return carve(G, { x0: b.x0, y0: b.y0, z0: b.z0, x1: b.x1, y1: b.y1, z1: b.z1 }, { noScar: true, color: b.c }) > 0; // (exactly its size: neighbours only touching it are left alone)
+}
 // remove map box i (solid or decoration) and note it for the next update
 function remove(G, i) {
   const B = G.map.boxes;

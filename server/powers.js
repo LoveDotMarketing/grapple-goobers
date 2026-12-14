@@ -2,6 +2,7 @@
 // hits start fires and lightning, bonks set off fireworks, fireworks bonk more things, and so on.
 // Everything here runs on the server. The browser only gets short messages to draw the show.
 import { POWERS, powCount, powMul, bodyStats, lv } from '../shared/rogue.js';
+import * as Elem from './elements.js';
 import { hurtMob } from './monsters.js';
 
 const POW_W = -6;             // "gun number" used for damage done by a power (so it cannot trigger hit powers again)
@@ -37,12 +38,15 @@ function blast(G, api, e, x, y, z, R, dmg, now, c) {
   }
 }
 function setBurn(G, api, e, t, dps, now) {
+  Elem.addFire(G, t.x, t.y + 0.3, t.z, 9 * Elem.elemK(e), e.id); // fire lands where they stand (it stays and spreads on wood)
+  if (now < (t.wetUntil || 0)) return; // wet: will not catch fire
   const until = now + 3000 * dur(e);
   if (!(t.burnUntil > now) || dps >= (t.burnDps || 0)) { t.burnDps = dps; t.burnBy = e.id; }
   if (!(t.burnUntil > now + 2000)) api.cast({ t: 'status', id: t.id, k: 'burn', ms: until - now });
   t.burnUntil = until; t.burnAcc = t.burnAcc || 0;
 }
 function setChill(G, api, e, t, ms, now) {
+  Elem.addIce(G, t.x, t.y + 0.3, t.z, 14 * Elem.elemK(e), api); // and the floor under them ices over (enough ice patches up damage nearby)
   if (!(t.chillUntil > now + 1000)) api.cast({ t: 'status', id: t.id, k: 'chill', ms });
   t.chillUntil = now + ms;
 }
@@ -77,8 +81,8 @@ export function onHit(G, api, e, t, amt, now, w) {
     if (gm.includes('b_laser') && now - (e.arcAt || 0) > 90) {
       e.arcAt = now;
       const near = foesNear(G, e, t.x, mid(t), t.z, 10).filter(o => o !== t).sort((p, q) => Math.hypot(p.x - t.x, p.z - t.z) - Math.hypot(q.x - t.x, q.z - t.z)).slice(0, 3);
-      if (near.length) { api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t)), r1(t.z)], ...near.map(o => [r1(o.x), r1(mid(o)), r1(o.z)])] }); for (const o of near) pdmg(G, api, e, o, 22 * bodyStats(b).dmg, now); }
-      else { api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t) + 7), r1(t.z)], [r1(t.x), r1(mid(t)), r1(t.z)]] }); extra += 11 * bodyStats(b).dmg; } // a lone target takes the bolt itself, at half strength
+      if (near.length) { api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t)), r1(t.z)], ...near.map(o => [r1(o.x), r1(mid(o)), r1(o.z)])] }); for (const o of near) pdmg(G, api, e, o, 22 * bodyStats(b).dmg * Elem.zapped(G, o, e.id, api), now); }
+      else { api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t) + 7), r1(t.z)], [r1(t.x), r1(mid(t)), r1(t.z)]] }); extra += 11 * bodyStats(b).dmg * Elem.zapped(G, t, e.id, api); } // a lone target takes the bolt itself, at half strength
     }
   }
   if (!b.pows.length && !b.cls) return extra;
@@ -89,10 +93,10 @@ export function onHit(G, api, e, t, amt, now, w) {
     const near = foesNear(G, e, t.x, mid(t), t.z, 9).filter(o => o !== t).sort((p, q) => Math.hypot(p.x - t.x, p.z - t.z) - Math.hypot(q.x - t.x, q.z - t.z)).slice(0, 1 + n);
     if (near.length) {
       api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t)), r1(t.z)], ...near.map(o => [r1(o.x), r1(mid(o)), r1(o.z)])] });
-      for (const o of near) pdmg(G, api, e, o, (18 + 6 * (n - 1)) * mul(e, 'chain'), now);
+      for (const o of near) pdmg(G, api, e, o, (18 + 6 * (n - 1)) * mul(e, 'chain') * Elem.zapped(G, o, e.id, api), now); // (wet: +50%, and their puddle is electrified)
     } else { // nobody else to arc to: the bolt comes down on the target itself, at half strength (so the power is never a dud in a duel)
       api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t) + 7), r1(t.z)], [r1(t.x), r1(mid(t)), r1(t.z)]] });
-      extra += (18 + 6 * (n - 1)) * mul(e, 'chain') * 0.5;
+      extra += (18 + 6 * (n - 1)) * mul(e, 'chain') * 0.5 * Elem.zapped(G, t, e.id, api);
     }
   }
   if ((n = lvl(e, 'seven'))) {
@@ -145,7 +149,8 @@ function onLand(G, api, e, fall, now) {
 export function tick(G, api, dt, now) {
   if (G.later && G.later.length) { const due = G.later.filter(l => now >= l.at); if (due.length) { G.later = G.later.filter(l => now < l.at); for (const l of due) l.run(); } }
   const burnStep = t => {
-    t.slowK = now < (t.chillUntil || 0) ? 0.65 : 1;
+    // chilled 35% slower; frozen solid (wet and chilled) gremlins stop dead and Goobers barely move; on ice gremlins stumble along
+    t.slowK = (now < (t.chillUntil || 0) ? 0.65 : 1) * (now < (t.frozenUntil || 0) ? (t.mob ? 0 : 0.3) : 1) * (t.mob && now < (t.slipUntil || 0) ? 0.6 : 1);
     if (!(t.burnUntil > now) || !t.alive) return;
     t.burnAcc += t.burnDps * dt;
     if (t.burnAcc >= 3) { const by = G.ents.get(t.burnBy), a = t.burnAcc; t.burnAcc = 0; if (by) pdmg(G, api, by, t, a, now); else if (!t.mob) api.damage(t, t.burnBy, a, -7); } // -7: set alight by a gremlin
@@ -159,7 +164,7 @@ export function tick(G, api, dt, now) {
     if (e.rg.myth === 'storm' && now - (e.stormAt || 0) > 4000) { // Storm Caller (mythic): lightning from the sky on the three nearest enemies
       e.stormAt = now;
       const near = foesNear(G, e, e.x, e.y + 1, e.z, 25).sort((p, q) => Math.hypot(p.x - e.x, p.z - e.z) - Math.hypot(q.x - e.x, q.z - e.z)).slice(0, 3);
-      for (const o of near) { api.cast({ t: 'zap', p: [[r1(o.x), r1(o.y + 26), r1(o.z)], [r1(o.x), r1(mid(o)), r1(o.z)]] }); pdmg(G, api, e, o, 45 * bodyStats(e.rg).dmg, now); if (api.hole) api.hole(o.x, o.y, o.z, 0.8, false, e.id); } // and a scorched pit where it strikes
+      for (const o of near) { api.cast({ t: 'zap', p: [[r1(o.x), r1(o.y + 26), r1(o.z)], [r1(o.x), r1(mid(o)), r1(o.z)]] }); pdmg(G, api, e, o, 45 * bodyStats(e.rg).dmg * Elem.zapped(G, o, e.id, api), now); if (api.hole) api.hole(o.x, o.y, o.z, 0.8, false, e.id); } // and a scorched pit where it strikes
     }
     if (!e.rg.pows.length && !e.rg.cls) continue;
     if (e.bot) track(G, api, e, now);
@@ -170,7 +175,7 @@ export function tick(G, api, dt, now) {
       for (const t of foesNear(G, e, e.x, e.y + 0.9, e.z, 3 + n)) {
         const acc = t.staticAcc || (t.staticAcc = {});
         acc[e.id] = (acc[e.id] || 0) + (10 + 5 * (n - 1)) * 0.1 * mul(e, 'static');
-        if (acc[e.id] >= 4) { const a = acc[e.id]; acc[e.id] = 0; pdmg(G, api, e, t, a, now); }
+        if (acc[e.id] >= 4) { const a = acc[e.id]; acc[e.id] = 0; pdmg(G, api, e, t, a * Elem.zapped(G, t, e.id, api), now); }
       }
     }
     if (slow && (n = lvl(e, 'orbit'))) { // same sum as the browser uses to draw them
@@ -188,10 +193,7 @@ export function tick(G, api, dt, now) {
       e.trailAt = now;
       // The fire lands on whatever is BELOW the Goober. Before, it was left hanging in the air at the Goober's own height,
       // so a trail made while swinging on the grapple (the usual way to go this fast) burned nobody.
-      const life = (2500 + 1200 * (n - 1)) * dur(e), y = floorUnder(G, e.x, e.y, e.z);
-      (G.patches = G.patches || []).push({ x: e.x, y, z: e.z, until: now + life, by: e.id, dps: (10 + 6 * (n - 1)) * mul(e, 'trail') });
-      if (G.patches.length > 120) G.patches.shift();
-      api.cast({ t: 'patch', x: r1(e.x), y: r1(y), z: r1(e.z), ms: Math.round(life) });
+      Elem.addFire(G, e.x, floorUnder(G, e.x, e.y, e.z) + 0.3, e.z, (40 + 12 * (n - 1)) * Elem.elemK(e), e.id); // real fire, on the floor below
     }
   }
   // Black Hole grenades: drag enemies towards the middle, then go off
@@ -207,13 +209,6 @@ export function tick(G, api, dt, now) {
     }
     G.holes = G.holes.filter(h => now < h.until);
   }
-  if (slow && G.patches && G.patches.length) {
-    G.patches = G.patches.filter(p => p.until > now);
-    for (const p of G.patches) {
-      const by = G.ents.get(p.by); if (!by) continue;
-      for (const t of foesNear(G, by, p.x, p.y + 0.6, p.z, 1.5)) setBurn(G, api, by, t, p.dps, now);
-    }
-  }
   // keep everyone's "gun damage bonus" readout fresh while anybody has a power that moves it about (speed, health, gold, bonks)
   if (slow && now - (G.showAt || 0) > 450) for (const e of G.ents.values()) if (e.rg && (e.rg.myth === 'twin' || e.rg.pows.some(k => k === 'momentum' || k === 'berserk' || k === 'soul' || k === 'hoard') || e.rg.cls === 'reaper' || (e.rg.xcls || []).includes('reaper'))) { G.showDirty = true; break; }
   if (G.showDirty && now - (G.showAt || 0) > 300) { G.showDirty = false; G.showAt = now; api.cast(showMsg(G)); }
@@ -224,8 +219,7 @@ export function onBlast(G, api, p, now) {
   if (!gm.length || !e || !e.rg) return false;
   if (gm.includes('g_napalm')) for (let i = 0; i < 5; i++) {
     const a = i * 1.26, r = i ? 2.2 : 0, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r, y = floorUnder(G, x, p.y + 0.6, z); // on the floor it went off on (a roof stays a roof)
-    (G.patches = G.patches || []).push({ x, y, z, until: now + 4500, by: e.id, dps: 14 * bodyStats(e.rg).dmg });
-    api.cast({ t: 'patch', x: r1(x), y: r1(y), z: r1(z), ms: 4500 });
+    Elem.addFire(G, x, y + 0.3, z, 70 * Elem.elemK(e), e.id); // real fire: burns whoever walks in, catches wood, boils off water
   }
   if (gm.includes('g_hole')) { // no bang yet: open a black hole here
     (G.holes = G.holes || []).push({ x: p.x, y: p.y + 0.8, z: p.z, until: now + 2000, by: e.id, dmg: (p.dmg || 130) * 1.2 });
@@ -235,4 +229,4 @@ export function onBlast(G, api, p, now) {
   return false;
 }
 export function publicBlast(G, api, e, x, y, z, R, dmg, now, c) { blast(G, api, e, x, y, z, R, dmg, now, c); }
-export function resetRound(G) { G.patches = []; G.later = []; G.holes = []; for (const e of G.ents.values()) { e.souls = 0; e.burnUntil = 0; e.chillUntil = 0; e.hitN = 0; e.slowK = 1; } G.showDirty = true; }
+export function resetRound(G) { G.later = []; G.holes = []; for (const e of G.ents.values()) { e.souls = 0; e.burnUntil = 0; e.chillUntil = 0; e.hitN = 0; e.slowK = 1; } G.showDirty = true; }

@@ -6,7 +6,7 @@
 //   hopper: leaps at you and on to roofs   boomer: runs up and explodes   spitter: spits slow blobs from a distance
 import { HORDE, SPIT, GREM_AFFIX, GREM_SIZE, affixBit, gremName } from '../shared/constants.js';
 import { SKILLS, LEVELS } from './bots.js';
-import { hurtMob, touch, rollAffixes } from './monsters.js';
+import { hurtMob, touch, rollAffixes, elementSteps } from './monsters.js';
 
 export const HORDE_MAX_ALIVE = 40; // gremlins on the map at once on wave 1 (4 more each wave, up to 60)
 const ELITE_CHANCE = 1 / 7, MINI_KINDS = [0, 1, 3, 5]; // which kinds can be a mini boss: plain, big, hopper, spitter
@@ -384,7 +384,9 @@ export function updateHorde(G, dt, now, live, api) {
     if (m.rushUntil && now >= m.rushUntil) { m.rush = 1; m.rushUntil = 0; }
     if (m.horde === 1 && brute(G, m, tgt, dt, now, api, sk)) continue; // a brute in the middle of a charge
     if ((m.aff & A.regen) && m.hp < m.maxHp && now - (m.hurtAt || 0) > 2500) { m.regenAcc += m.maxHp * 0.08 * dt; if (m.regenAcc >= 1) { const n = Math.floor(m.regenAcc); m.regenAcc -= n; m.hp = Math.min(m.maxHp, m.hp + n); } }
-    if ((m.aff & A.shocking) && shock) for (const e of G.ents.values()) if (e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.y - m.y, e.z - m.z) < m.r + 3) api.damage(e, m.id, 4 * m.dmgK * sk.dmg, -7);
+    if ((m.aff & A.shocking) && shock) for (const e of G.ents.values()) if (e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.y - m.y, e.z - m.z) < m.r + 3) api.damage(e, m.id, 4 * m.dmgK * sk.dmg * api.zapped(e, m.id), -7);
+    if (m.aff) elementSteps(G, m, now, api, 1); // Burning / Frosty / Shocking elites leave fire or ice behind, or electrify water
+    if (now < (m.frozenUntil || 0)) continue; // frozen solid: it cannot move, bite or spit
 
     if (T.boom) {
       if (m.fuseAt) { if (now >= m.fuseAt) { m.alive = false; boom(G, m, api, 0); } continue; } // fuse lit: it stands still, then bang
