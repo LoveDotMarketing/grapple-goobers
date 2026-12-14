@@ -172,6 +172,25 @@ function iconTexture(icon, color) {
   iconCache.set(key, t);
   return t;
 }
+// a floating word label, e.g. "+6 HEALTH", in the bonus's own colour
+const labelCache = new Map();
+function labelTexture(text, color) {
+  const key = text + color;
+  let t = labelCache.get(key);
+  if (t) return t;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 96;
+  const g = c.getContext('2d');
+  g.font = '900 58px "Trebuchet MS", system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 14; g.strokeStyle = '#2b1b4b'; g.lineJoin = 'round';
+  g.strokeText(text, 256, 50); g.fillStyle = '#' + color.toString(16).padStart(6, '0'); g.fillText(text, 256, 50);
+  t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  labelCache.set(key, t);
+  return t;
+}
+const gemGeo = new THREE.OctahedronGeometry(0.42, 0), gemRimGeo = new THREE.OctahedronGeometry(0.5, 0);
+const gemRimMat = new THREE.MeshBasicMaterial({ color: 0x2b1b4b, side: THREE.BackSide });
+const ringGeo = new THREE.TorusGeometry(0.9, 0.06, 6, 28).rotateX(Math.PI / 2);
+const beamGeo = new THREE.CylinderGeometry(0.1, 0.3, 11, 8, 1, true).translate(0, 5.5, 0);
 const padGeo = new THREE.CylinderGeometry(0.75, 0.75, 0.06, 20);
 const beaconGeo = new THREE.CylinderGeometry(0.16, 0.42, 16, 10, 1, true).translate(0, 8, 0);
 
@@ -188,11 +207,25 @@ export function makePickup(p) {
     beacon = new THREE.Mesh(beaconGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
     g.add(beacon);
   }
+  // A permanent bonus (rogue-like) is made to stand out: a spinning gem in its own colour, its icon and a word label
+  // floating above, a bright pulsing beam, and rings that ripple out along the ground.
+  let bonus = null;
+  if (p.k === 's') {
+    const B = STATS[p.t], glow = () => new THREE.MeshBasicMaterial({ color: B.color, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const gem = new THREE.Mesh(gemGeo, new THREE.MeshBasicMaterial({ color: B.color })); gem.add(new THREE.Mesh(gemRimGeo, gemRimMat)); gem.position.y = 0.85;
+    const icon = new THREE.Sprite(new THREE.SpriteMaterial({ map: iconTexture(B.icon, B.color) })); icon.scale.set(0.95, 0.95, 1); icon.position.y = 1.95;
+    const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture(B.label, B.color), depthTest: true, transparent: true })); label.scale.set(3.2, 0.6, 1); label.position.y = 2.75;
+    const beam = new THREE.Mesh(beamGeo, glow()), rings = [new THREE.Mesh(ringGeo, glow()), new THREE.Mesh(ringGeo, glow())];
+    g.add(gem, icon, label, beam, ...rings);
+    pad.material.color.setHex(B.color); pad.material.opacity = 0.95;
+    bonus = { gem, icon, label, beam, rings };
+  }
   const obj = {
     g, item, pad, p,
     setType(t) {
       p.t = t;
       item.clear();
+      if (bonus) return; // a bonus keeps the look it was built with
       if (p.k === 'g') {
         const gun = buildGun(t); gun.scale.setScalar(2.3); gun.position.z = 0.2; item.add(gun);
         pad.material.color.setHex(WEAPONS[t].color); beacon.material.color.setHex(WEAPONS[t].color);
@@ -204,8 +237,21 @@ export function makePickup(p) {
       }
     },
     setOn(on) { p.on = on; g.visible = on; },
-    update(t) { item.rotation.y = t * 2; item.position.y = 0.75 + Math.sin(t * 3 + p.x) * 0.12; },
-    dispose() { pad.material.dispose(); if (beacon) beacon.material.dispose(); },
+    update(t) {
+      if (bonus) {
+        const bob = Math.sin(t * 3 + p.x) * 0.12;
+        bonus.gem.rotation.y = t * 2.5; bonus.gem.position.y = 0.85 + bob; bonus.gem.scale.setScalar(1 + Math.sin(t * 6 + p.z) * 0.08);
+        bonus.icon.position.y = 1.95 + bob; bonus.label.position.y = 2.75 + bob;
+        bonus.beam.material.opacity = 0.35 + Math.sin(t * 4 + p.x) * 0.15;
+        bonus.rings.forEach((r, i) => { const k = (t * 0.7 + i * 0.5) % 1; r.scale.setScalar(0.4 + k * 1.5); r.position.y = 0.05; r.material.opacity = 0.7 * (1 - k); });
+        return;
+      }
+      item.rotation.y = t * 2; item.position.y = 0.75 + Math.sin(t * 3 + p.x) * 0.12;
+    },
+    dispose() {
+      pad.material.dispose(); if (beacon) beacon.material.dispose();
+      if (bonus) { bonus.gem.material.dispose(); bonus.icon.material.dispose(); bonus.label.material.dispose(); bonus.beam.material.dispose(); for (const r of bonus.rings) r.material.dispose(); }
+    },
   };
   obj.setType(p.t); obj.setOn(p.on);
   return obj;

@@ -62,12 +62,12 @@ export const AUGMENTS = {
 };
 // ---- small permanent bonuses found lying around the map ----
 export const STATS = [
-  { key: 'hp', name: '+6 max health', icon: '❤️', color: 0xff6b6b },
-  { key: 'speed', name: '+2% run speed', icon: '👟', color: 0xffd23f },
-  { key: 'dmg', name: '+3% damage', icon: '💪', color: 0xff8a1f },
-  { key: 'rate', name: '+3% fire speed', icon: '⚡', color: 0x3fe0ff },
-  { key: 'jump', name: '+3% jump height', icon: '🦘', color: 0x5be04a },
-  { key: 'reroll', name: '+1 re-roll', icon: '🎲', color: 0xc65bff }, // not a stat: a token for new offers in the shop
+  { key: 'hp', name: '+6 max health', icon: '❤️', color: 0xff4d6d, label: '+6 HEALTH' },
+  { key: 'speed', name: '+2% run speed', icon: '👟', color: 0xffd23f, label: '+2% SPEED' },
+  { key: 'dmg', name: '+3% damage', icon: '💪', color: 0xff7b00, label: '+3% DAMAGE' },
+  { key: 'rate', name: '+3% fire speed', icon: '⚡', color: 0x3fe0ff, label: '+3% FIRE SPEED' },
+  { key: 'jump', name: '+3% jump height', icon: '🦘', color: 0x5be04a, label: '+3% JUMP' },
+  { key: 'reroll', name: '+1 re-roll', icon: '🎲', color: 0xc65bff, label: '+1 RE-ROLL' }, // not a stat: a token for new offers in the shop
 ];
 
 export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null });
