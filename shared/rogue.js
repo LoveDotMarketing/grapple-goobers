@@ -12,7 +12,7 @@ export const RG = {
   letterEvery: 20000, letterFirst: 9000, letterMove: 30000, letterGold: 20, // B-O-N-K letters: how often a new one appears, how often each one hops to a new spot, gold for a letter you already have
   draft: 3, startRerolls: 1, roundRerolls: 1, // free pick: choose 1 of this many before every round; re-roll tokens you start with and get each round
   // score and gold for bonking things
-  player: { score: 100, gold: 50 },
+  player: { score: 100, gold: 75 },
   gremlin: [[10, 7.5], [50, 37.5], [12, 9], [12, 9], [15, 12], [12, 9]], // [score, gold] per HORDE kind (elites x2, mini bosses x8)
   bossPer: 12, bossGold: 0.75, bossKill: { score: 400, gold: 225 }, // 1 score per this much damage to a giant (and bossGold gold), plus a bonus for the last hit
 };

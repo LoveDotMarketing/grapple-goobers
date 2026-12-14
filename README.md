@@ -76,7 +76,7 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
   free-for-all with giants stomping about: one, plus one more for every 3 Goobers in the room (bots count), up to four.
 - **Score wins**, not bonks. Bonking a Goober is 100 score, a gremlin 10 to 50, and hurting a giant gives score as you go
   (plus 400 for the last hit). Most score after round 7 is the Grand Goober.
-- **Gold** comes from the same things (a Goober 50, a gremlin 7.5 to 37.5, giants as you hurt them) plus 60 for everyone after each round.
+- **Gold** comes from the same things (a Goober 75, a gremlin 7.5 to 37.5, giants as you hurt them) plus 60 for everyone after each round.
 - **You start with only the Pew Pew** and keep every gun you find or buy, through bonks and rounds.
 - **A free pick** before every round: choose one of three things, for nothing.
 - **Re-rolls** (🎲) swap the free picks or the shop offers for new ones. You start with one, get one more each round,
