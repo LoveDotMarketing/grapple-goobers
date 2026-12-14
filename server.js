@@ -9,7 +9,7 @@ import { WebSocketServer } from 'ws';
 import { generateMap } from './shared/mapgen.js';
 import { World, stepProjectile, rayBox, PR, PH, EYE, DUCK_H } from './shared/physics.js';
 import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
-import { NavGrid, initBot, updateBot, BOT_NAMES, SKILLS } from './server/bots.js';
+import { NavGrid, initBot, updateBot, botHurt, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
 import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, BONK, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
@@ -411,6 +411,7 @@ function damage(e, byId, amt, w) {
   amt = Math.round(amt);
   if (!(amt > 0) || !e.alive) return;
   e.hp -= amt; e.hurtAt = now;
+  if (e.bot) botHurt(e, k0 || G.mobs.find(o => o.id === byId), now); // a bot notices what hurt it
   if (e.rg) {
     if (w === -2 && augCount(e.rg, 'thorns')) { const mob = G.mobs.find(o => o.id === byId); if (mob) hurtMob(G, mob, e.id, 20 * augCount(e.rg, 'thorns'), -5, mobApi); } // Spiky
     if (e.hp <= 0 && e.usedSecond < augCount(e.rg, 'second')) { e.usedSecond++; e.hp = 1; e.safeUntil = now + 2000; cast({ t: 'abil', id: e.id, k: 'second' }); } // Second Wind

@@ -24,6 +24,8 @@ export const BOT_NAMES = ['Sir Bonks-a-Lot', 'Noodle', 'Beep Boop', 'Captain Wob
 
 // preferred fighting distance per weapon: [too close, comfy]
 const PREF = [[6, 22], [2, 8], [10, 26], [9, 22], [7, 30]];
+// what a bot notices: within VIEW of straight ahead (cos of about 105 degrees each side), or anything within HEAR metres
+const VIEW_COS = -0.26, HEAR = 11, LOW_HP = 35;
 
 class Heap {
   constructor() { this.i = []; this.f = []; }
@@ -132,6 +134,7 @@ export function initBot(e) {
     path: null, pi: 0, repathAt: 0, goalUntil: 0, highGoal: null,
     strafe: 1, strafeUntil: 0, sx: 0, sz: 0, stuckAt: 0, stuck: 0, sideUntil: 0, sideDir: 1, jump: false,
     err: [0, 0, 0], errAt: 0, nextGrapple: 0, grappleEnd: 0, dyaw: 0, dpitch: 0, dist: 0,
+    hurtBy: null, hurtAt: 0, hurtPos: null, glance: 0, glanceUntil: 0, nextGlance: 0, grab: null, fleeUntil: 0, fleeFrom: null,
   };
 }
 
@@ -140,10 +143,19 @@ const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
 
 function setPath(ai, p) { ai.path = p; ai.pi = 0; }
 
+// Is pickup p worth a bot's while? Boosts always, guns it does not have, permanent bonuses in a rogue-like match. Never the B-O-N-K letters.
+const wants = (b, p) => p.on && (p.k === 'b' || (p.k === 'g' && !(b.inv & (1 << p.t))) || (p.k === 's' && !!b.rg));
+
+// The server tells a bot when something hurts it, so it can turn round and look instead of standing there.
+export function botHurt(b, src, now) {
+  if (!b.ai || !src || src === b) return;
+  b.ai.hurtBy = src; b.ai.hurtAt = now; b.ai.hurtPos = [src.x, src.z];
+}
+
 function pickGoal(b, G) {
   const ai = b.ai, r = Math.random(), ps = G.pickups, W = G.world;
   ai.highGoal = null;
-  const want = p => p.on && (p.k === 'b' || !(b.inv & (1 << p.t)));
+  const want = p => wants(b, p);
   if (r < 0.6) {
     const c = ps.filter(p => want(p) && p.y - W.groundH(p.x, p.z) < 1.5);
     if (c.length) { const p = c[Math.floor(Math.random() * c.length)]; return [p.x, p.z]; }
@@ -162,14 +174,21 @@ function think(b, G, now, live) {
   // who can I see?
   // In a monster round everyone is on one team, so only monsters are enemies.
   // In a normal round with mini monsters about, they are fair game too.
-  let best = null, bd = 85;
+  // A bot does not have eyes in the back of its head: it notices what is in front of it (a wide view), anything close by
+  // (it "hears" it), and whoever just hurt it. Among those it goes for the nearest, leaning towards whoever is hurting it.
+  let best = null, bd = 85, bs = 1e9;
   const mobs = G.mobs || [], boss = (G.mode === 'boss' || G.mode === 'horde') && !G.ffa; // team rounds: only monsters are enemies
   const foes = boss ? mobs : mobs.length ? [...G.ents.values(), ...mobs] : G.ents.values();
+  const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw), stung = now - ai.hurtAt < 4000 ? ai.hurtBy : null;
   for (const e of foes) {
     if (e === b || !e.alive) continue;
     const dx = e.x - b.x, dy = (e.y + (e.aimY || 1)) - (b.y + EYE), dz = e.z - b.z, d = Math.hypot(dx, dy, dz);
-    if (d >= bd) continue;
-    if (d < 0.6 || !W.raycast(b.x, b.y + EYE, b.z, dx / d, dy / d, dz / d, d - (e.r || 0) - 0.3)) { best = e; bd = d; }
+    if (d >= 85) continue;
+    const s = d - (e === stung ? 18 : 0) - (e === ai.target ? 3 : 0); // a little loyalty to the current target stops it flip-flopping
+    if (s >= bs) continue;
+    const hd = Math.hypot(dx, dz) || 1, facing = (dx * fx + dz * fz) / hd; // 1 = dead ahead, -1 = right behind
+    if (facing < VIEW_COS && d > HEAR && e !== stung && e !== ai.target && !(e.r > 2)) continue; // behind me and far away: not noticed (giants are too big to miss)
+    if (d < 0.6 || !W.raycast(b.x, b.y + EYE, b.z, dx / d, dy / d, dz / d, d - (e.r || 0) - 0.3)) { best = e; bd = d; bs = s; }
   }
   if (best) {
     if (ai.target !== best || !ai.visible) ai.seenAt = now;
@@ -185,6 +204,25 @@ function think(b, G, now, live) {
   } else {
     ai.visible = false;
     if (ai.target && (!ai.target.alive || now - ai.lastSeenT > 3500)) ai.target = null;
+    // Ouch, where did that come from? Go and look where the hit came from.
+    if (!ai.target && ai.hurtPos && now - ai.hurtAt < 3000 && ai.hurtBy && ai.hurtBy.alive) { ai.target = ai.hurtBy; ai.lastSeen = ai.hurtPos; ai.lastSeenT = ai.hurtAt; ai.repathAt = 0; }
+  }
+  // Danger nearby? A boomer with its fuse lit, or a giant warming up its laser at me.
+  ai.fleeFrom = null;
+  for (const m of mobs) {
+    if (!m.alive) continue;
+    if (m.fuseAt && Math.hypot(m.x - b.x, m.z - b.z) < 7) { ai.fleeFrom = m; ai.fleeUntil = now + 900; break; }
+    if (m.laser === 1 && m.tgt === b && now > ai.sideUntil) { ai.sideUntil = now + 900; ai.sideDir = Math.random() < 0.5 ? -1 : 1; ai.jump = Math.random() < 0.5; } // dodge sideways
+  }
+  // Something handy right here? Pop over and grab it (only when not in a fight).
+  if (!ai.visible && !ai.target && now > (ai.grabAt || 0)) {
+    ai.grabAt = now + 900;
+    if (ai.grab && !ai.grab.on) ai.grab = null;
+    if (!ai.grab) {
+      let gp = null, gd = 15;
+      for (const p of G.pickups) { if (!wants(b, p) || Math.abs(p.y - b.y) > 1.6) continue; const d = Math.hypot(p.x - b.x, p.z - b.z); if (d < gd) { gd = d; gp = p; } }
+      if (gp) { const path = nav.path(b.x, b.z, gp.x, gp.z); if (path && path.length < 40) { ai.grab = gp; setPath(ai, path); ai.goalUntil = now + 7000; ai.highGoal = null; } }
+    }
   }
 
   // where am I going?
@@ -244,16 +282,24 @@ export function updateBot(b, G, dt, now, live, api) {
     const p = ai.path[ai.pi], dx = p[0] - b.x, dz = p[1] - b.z, d = Math.hypot(dx, dz);
     if (d < 0.7) ai.pi++; else { wx = dx / d; wz = dz / d; }
   }
+  else if (ai.grab && ai.grab.on) { // the last few steps on to the thing it came to grab
+    const dx = ai.grab.x - b.x, dz = ai.grab.z - b.z, d = Math.hypot(dx, dz);
+    if (d > 0.3 && d < 4) { wx = dx / d; wz = dz / d; } else if (d >= 4) ai.grab = null;
+  }
   let dist = 0;
   if (tgt) {
     const dx = tgt.x - b.x, dz = tgt.z - b.z; dist = Math.hypot(dx, dz) || 1;
     const gap = dist - (tgt.r || 0); // a giant is wide: keep distance from its skin, not its middle
-    const pref = PREF[b.cur] || PREF[0];
+    let pref = PREF[b.cur] || PREF[0];
+    if (b.hp < LOW_HP && !tgt.r) pref = [pref[0] + 9, pref[1] + 12]; // badly hurt: keep more distance
     if (now > ai.strafeUntil) { ai.strafe = Math.random() < 0.5 ? -1 : 1; ai.strafeUntil = now + 600 + Math.random() * 1400; }
     const sxv = -dz / dist * ai.strafe, szv = dx / dist * ai.strafe;
     if (gap < pref[0]) { wx = -dx / dist * 0.8 + sxv * 0.6; wz = -dz / dist * 0.8 + szv * 0.6; }
     else if (gap < pref[1]) { wx = sxv; wz = szv; }
     else { wx += sxv * 0.5; wz += szv * 0.5; }
+  }
+  if (ai.fleeFrom && now < ai.fleeUntil) { // run straight away from the thing that is about to go bang
+    const dx = b.x - ai.fleeFrom.x, dz = b.z - ai.fleeFrom.z, d = Math.hypot(dx, dz) || 1; wx = dx / d; wz = dz / d;
   }
   if (now < ai.sideUntil) { const px = -wz, pz = wx; wx = wx * 0.3 + px * ai.sideDir; wz = wz * 0.3 + pz * ai.sideDir; }
   const l = Math.hypot(wx, wz);
@@ -269,7 +315,15 @@ export function updateBot(b, G, dt, now, live, api) {
     dyaw = Math.atan2(-ax, -az); dpitch = Math.atan2(ay, ah);
     if (b.cur === 3) dpitch += 0.5 * Math.asin(Math.min(0.95, WEAPONS[3].grav * ah / (WEAPONS[3].speed * WEAPONS[3].speed))); // lob grenades
     else if (b.cur === 2) dpitch -= Math.min(0.2, 0.9 / Math.max(3, ah));      // rockets at the feet
-  } else if (l > 0.1) dyaw = Math.atan2(-wx, -wz);
+  } else {
+    if (l > 0.1) dyaw = Math.atan2(-wx, -wz);
+    // nobody about: have a look round now and then (and straight at where a hit came from)
+    if (ai.hurtPos && now - ai.hurtAt < 1500) dyaw = Math.atan2(-(ai.hurtPos[0] - b.x), -(ai.hurtPos[1] - b.z));
+    else {
+      if (now > ai.nextGlance) { ai.nextGlance = now + 2200 + Math.random() * 3000; ai.glance = (Math.random() < 0.5 ? -1 : 1) * (0.7 + Math.random() * 1.1); ai.glanceUntil = now + 650; }
+      if (now < ai.glanceUntil) dyaw += ai.glance;
+    }
+  }
   const maxTurn = sk.turn * dt;
   b.yaw += Math.max(-maxTurn, Math.min(maxTurn, angDiff(b.yaw, dyaw)));
   b.pitch += Math.max(-maxTurn, Math.min(maxTurn, dpitch - b.pitch));
