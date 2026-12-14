@@ -767,7 +767,10 @@ const H = {
     const p = S.pickups[m.i]; if (!p) return;
     if (m.x !== undefined) { p.p.x = m.x; p.p.y = m.y; p.p.z = m.z; p.g.position.set(m.x, m.y, m.z); } // a B-O-N-K letter turns up somewhere new each time
     p.setType(m.k); p.setOn(true);
-    if (p.p.k === 'l') { UI.announce('', `✨ The letter ${'BONK'[m.k]} has appeared! Look for the rainbow beam`, 2600); sfx.saved(); UI.addFeed(`✨ A golden <b>${'BONK'[m.k]}</b> has appeared somewhere high up`); }
+    if (p.p.k === 'l') {
+      if (m.mv) { UI.addFeed(`✨ The golden <b>${'BONK'[m.k]}</b> hopped to a new spot`); sfx.tick(); } // letters move every 30 seconds
+      else { UI.announce('', `✨ The letter ${'BONK'[m.k]} has appeared! Look for the rainbow beam`, 2600); sfx.saved(); UI.addFeed(`✨ A golden <b>${'BONK'[m.k]}</b> has appeared somewhere high up`); }
+    }
   },
   roundEnd(m) {
     if (!inGameView()) return;

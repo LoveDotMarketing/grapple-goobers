@@ -199,20 +199,25 @@ function letterSpots(m) {
   }
   return out.length >= 4 ? out : m.spawns.map(s => ({ x: s.x, y: s.y + 0.15, z: s.z }));
 }
-// Every so often a letter appears at one of those spots (two at most), and fades away if nobody fetches it.
+// Every so often a letter appears at one of those spots (two at most). A letter nobody fetches hops to a new spot every 30 seconds.
 function letterTick(now) {
   const slots = G.pickups.map((p, i) => [p, i]).filter(([p]) => p.k === 'l');
-  for (const [p, i] of slots) if (p.on && now >= p.until) { p.on = false; cast({ t: 'pick', i, id: 0, k: 'l' }); }
+  const okSpot = sp => G.world.hit(sp.x, sp.y + 0.05, sp.z) < 0 && !!G.world.raycast(sp.x, sp.y + 0.3, sp.z, 0, -1, 0, 3); // not blown up or blocked since the round began
+  const freshSpot = p => { for (let k = 0; k < 8; k++) { const sp = G.letterSpots[rand(G.letterSpots.length)]; if (okSpot(sp) && Math.hypot(sp.x - p.x, sp.z - p.z) > 8) return sp; } return null; };
+  for (const [p, i] of slots) if (p.on && now >= p.until) { // time to move
+    const sp = freshSpot(p); p.until = now + RG.letterMove;
+    if (sp) { p.x = sp.x; p.y = sp.y; p.z = sp.z; cast({ t: 'pon', i, k: p.t, x: r2(p.x), y: r2(p.y), z: r2(p.z), mv: 1 }); }
+  }
   if (now < G.letterAt) return;
   G.letterAt = now + RG.letterEvery;
   const slot = slots.find(([p]) => !p.on); if (!slot || !G.letterSpots.length) return;
-  const [p, i] = slot, sp = G.letterSpots[rand(G.letterSpots.length)];
-  if (G.world.hit(sp.x, sp.y + 0.05, sp.z) >= 0 || !G.world.raycast(sp.x, sp.y + 0.3, sp.z, 0, -1, 0, 3)) return; // that spot has been blown up or blocked: try again next time
+  const [p, i] = slot, sp = freshSpot({ x: 1e6, z: 1e6 });
+  if (!sp) return; // no usable spot right now: try again next time
   // a letter somebody still needs, if there is one
   let need = 0; for (const h of humans()) if (h.rg && !h.rg.bonk) need |= ~h.rg.letters & 15;
   const opts = [0, 1, 2, 3].filter(l => need & (1 << l));
-  p.t = opts.length ? opts[rand(opts.length)] : rand(4); p.x = sp.x; p.y = sp.y; p.z = sp.z; p.on = true; p.until = now + RG.letterLife;
-  cast({ t: 'pon', i, k: p.t, x: r2(p.x), y: r2(p.y), z: r2(p.z), ms: RG.letterLife });
+  p.t = opts.length ? opts[rand(opts.length)] : rand(4); p.x = sp.x; p.y = sp.y; p.z = sp.z; p.on = true; p.until = now + RG.letterMove;
+  cast({ t: 'pon', i, k: p.t, x: r2(p.x), y: r2(p.y), z: r2(p.z) });
 }
 function roundMsg(e) {
   const now = Date.now();

@@ -99,8 +99,8 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
 - **Classes:** in the shop before round 3 everyone chooses one, for keeps (no choice = a random one). In the shop before round 6
   everyone gets another class choice: power up the class they have (this can only ever be done once), or add another class
   at normal strength (no choice = power up).
-- **B-O-N-K letters:** every 20 seconds or so a big golden letter appears somewhere high up, under a rainbow beam, and stays
-  for 45 seconds. Collect B, O, N and K (they carry over between rounds) for one bonus class choice in the next shop. The
+- **B-O-N-K letters:** every 20 seconds or so a big golden letter appears somewhere high up, under a rainbow beam. A letter
+  nobody fetches hops to a new spot every 30 seconds (two letters at most are out at once). Collect B, O, N and K (they carry over between rounds) for one bonus class choice in the next shop. The
   reward is given once; after that, or for a letter you already have, a letter is worth 20 gold. Bruiser (tough, body powers
   stronger), Speedster (fast, extra air hop), Elementalist (fire, frost and lightning stronger), Sharpshooter (gun damage and
   headshots), Wizard (better abilities), Tycoon (gold, cheaper shop, re-rolls), Reaper (heals on bonks, built-in Soul Jar).

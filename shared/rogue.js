@@ -9,7 +9,7 @@ export const RG = {
   price: { gun: 90, wmod: 110, abil: 140, amod: 90, aug: 160, pow: 180, reroll: 25 },
   offers: 6, modsPerGun: 3, modsPerAbility: 3, // slots count DIFFERENT modifiers; getting the same one again stacks it
   cap: { rate: 4, crit: 1, leech: 0.6, speed: 2, cdMin: 0.25 }, // stacking stops here: fire speed x4, 100% lucky, 60% healing, run speed x2, cooldowns never below a quarter
-  letterEvery: 20000, letterFirst: 9000, letterLife: 45000, letterGold: 20, // B-O-N-K letters: how often one appears, how long it stays, gold for a letter you already have
+  letterEvery: 20000, letterFirst: 9000, letterMove: 30000, letterGold: 20, // B-O-N-K letters: how often a new one appears, how often each one hops to a new spot, gold for a letter you already have
   draft: 3, startRerolls: 1, roundRerolls: 1, // free pick: choose 1 of this many before every round; re-roll tokens you start with and get each round
   // score and gold for bonking things
   player: { score: 100, gold: 50 },
