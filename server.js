@@ -177,7 +177,7 @@ function buildPickups() {
   for (const b of bs) G.pickups.push({ k: 'b', t: rand(3), x: b.x, y: b.y, z: b.z, on: true, at: 0 });
   if (G.rogue) { // little permanent bonuses lying around the map; each can be grabbed once per round
     const n = Math.min(m.spawns.length, 5 + humans().length * 2);
-    for (const sp of shuffle(m.spawns.slice()).slice(0, n)) G.pickups.push({ k: 's', t: rand(STATS.length), x: sp.x, y: sp.y + 0.15, z: sp.z, on: true, at: Infinity });
+    shuffle(m.spawns.slice()).slice(0, n).forEach((sp, i) => G.pickups.push({ k: 's', t: i === 0 || Math.random() < 0.15 ? STATS.length - 1 : rand(STATS.length - 1), x: sp.x, y: sp.y + 0.15, z: sp.z, on: true, at: Infinity })); // always at least one re-roll token
   }
 }
 
@@ -500,32 +500,35 @@ function onDealt(e, amt, w) {
   const L = gunFor(w, e.rg, false).leech;
   if (L) { e.leechAcc = (e.leechAcc || 0) + amt * L; if (e.leechAcc >= 1) { const n = Math.floor(e.leechAcc); e.leechAcc -= n; heal(e, n); } }
 }
-const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats }, inv: e.inv, offers: e.rg.offers || [], ready: e.ready });
+const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls }, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
 const sendRg = e => { e.rgDirty = false; if (e.ws) send(e.ws, rgMsg(e)); };
 
-// Six things for this Goober's shop: a mix of guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
-function rollOffers(e) {
+// Everything this Goober could be offered right now: guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
+function offerPool(e) {
   const b = e.rg, pool = [];
   for (let w = 1; w < GUN_COUNT; w++) if (!(e.inv & (1 << w))) pool.push({ c: 'gun', k: w, wt: 1.6 });
   for (const k in WMODS) pool.push({ c: 'wmod', k, wt: 1 });
   for (const k in ABILITIES) if (!b.abil.includes(k)) pool.push({ c: 'abil', k, wt: b.abil.includes(null) ? 1.3 : 0.6 });
   if (b.abil.some(a => a)) for (const k in AMODS) pool.push({ c: 'amod', k, wt: 1.2 });
   for (const k in AUGMENTS) if (!b.augs.includes(k)) pool.push({ c: 'aug', k, wt: 0.9 });
-  const out = [];
-  while (out.length < RG.offers && pool.length) {
+  return pool;
+}
+// n different things from the pool, skipping anything in `not`
+function drawOffers(e, n, not = []) {
+  const pool = offerPool(e).filter(o => !not.some(x => x.c === o.c && x.k === o.k)), out = [];
+  while (out.length < n && pool.length) {
     let r = Math.random() * pool.reduce((a, o) => a + o.wt, 0), i = 0;
     while (i < pool.length - 1 && (r -= pool[i].wt) > 0) i++;
     const o = pool.splice(i, 1)[0];
     out.push({ c: o.c, k: o.k, sold: false });
   }
-  b.offers = out;
+  return out;
 }
-// Buy offer i. to = which gun / ability slot / ability it goes on (when that matters).
-function buy(e, i, to) {
-  const b = e.rg, o = b.offers && b.offers[i];
-  if (!o || o.sold) return false;
-  const cost = RG.price[o.c];
-  if (b.gold < cost) return false;
+const rollOffers = e => { e.rg.offers = drawOffers(e, RG.offers, e.rg.draft || []); };     // the six things in the shop
+const rollDraft = e => { e.rg.draft = drawOffers(e, RG.draft, e.rg.offers || []); };       // the free pick: take one of three
+// Give this Goober the thing o. to = which gun / ability slot / ability it goes on (when that matters). False if it cannot be done.
+function grant(e, o, to) {
+  const b = e.rg;
   if (o.c === 'gun') { if (e.inv & (1 << o.k)) return false; e.inv |= 1 << o.k; }
   else if (o.c === 'wmod') {
     if (!Number.isInteger(to) || to < 0 || to >= GUN_COUNT || !(e.inv & (1 << to))) return false;
@@ -545,7 +548,20 @@ function buy(e, i, to) {
     l.push(o.k);
   } else if (o.c === 'aug') { if (b.augs.includes(o.k)) return false; b.augs.push(o.k); }
   else return false;
-  b.gold -= cost; o.sold = true;
+  return true;
+}
+// Buy shop offer i.
+function buy(e, i, to) {
+  const b = e.rg, o = b.offers && b.offers[i];
+  if (!o || o.sold || b.gold < RG.price[o.c] || !grant(e, o, to)) return false;
+  b.gold -= RG.price[o.c]; o.sold = true;
+  return true;
+}
+// Take free pick i (one per shop visit).
+function takeDraft(e, i, to) {
+  const b = e.rg, o = b.draft && b.draft[i];
+  if (!o || b.draft.some(d => d.sold) || !grant(e, o, to)) return false;
+  o.sold = true;
   return true;
 }
 // bots go shopping too: guns, gun modifiers and augments (they do not use abilities)
@@ -558,12 +574,18 @@ function botShop(e) {
     if (!buy(e, i, o.c === 'wmod' ? guns[rand(guns.length)] : undefined)) o.sold = true;
   }
 }
+function botDraft(e) { // bots take a free pick they can use (they have no abilities)
+  const guns = [];
+  for (let w = 0; w < GUN_COUNT; w++) if (e.inv & (1 << w)) guns.push(w);
+  for (let i = 0; i < e.rg.draft.length; i++) { const o = e.rg.draft[i]; if (['gun', 'wmod', 'aug'].includes(o.c) && takeDraft(e, i, o.c === 'wmod' ? guns[rand(guns.length)] : undefined)) return; }
+}
 function toShop() {
   G.phase = 'shop'; G.phaseUntil = Date.now() + RG.shopMs;
   for (const e of G.ents.values()) {
     if (!e.rg) e.rg = newBuild();
-    e.alive = false; e.ready = false; rollOffers(e);
-    if (e.bot) botShop(e);
+    e.alive = false; e.ready = false; e.rg.draft = null; rollOffers(e); rollDraft(e);
+    if (G.round > 0) e.rg.rerolls += RG.roundRerolls;
+    if (e.bot) { botDraft(e); botShop(e); }
   }
   cast(scores());
   const next = G.round + 1;
@@ -601,7 +623,7 @@ function doPickups(now) {
       if (dx * dx + dz * dz > 1.7 || Math.abs(dy) > 1.8) continue;
       if (p.k === 's') { // a permanent little bonus (rogue-like)
         if (!e.rg) continue;
-        e.rg.stats[p.t]++; if (STATS[p.t].key === 'hp') e.hp += 6;
+        e.rg.stats[p.t]++; if (STATS[p.t].key === 'hp') e.hp += 6; else if (STATS[p.t].key === 'reroll') e.rg.rerolls++;
         p.on = false;
         cast({ t: 'pick', i, id: e.id, k: 's', s: p.t });
         sendRg(e);
@@ -717,7 +739,7 @@ function joinRoom(ws, room) {
   if (!G.hostId) G.hostId = ent.id;
   send(ws, { t: 'welcome', id: ent.id, code: G.code, phase: G.phase, settings: G.settings, saved: SAVED, urls: lanUrls(), host: G.hostId });
   cast(roster());
-  if (G.phase === 'shop') { rollOffers(ent); send(ws, { t: 'shop', ms: Math.max(0, G.phaseUntil - Date.now()), next: G.round + 1, of: G.rounds, kind: roundKind(G.round + 1) }); sendRg(ent); }
+  if (G.phase === 'shop') { rollOffers(ent); rollDraft(ent); send(ws, { t: 'shop', ms: Math.max(0, G.phaseUntil - Date.now()), next: G.round + 1, of: G.rounds, kind: roundKind(G.round + 1) }); sendRg(ent); }
   if (G.phase === 'playing') {
     resetForSpawn(ent); placeAtSpawn(ent);
     send(ws, roundMsg(ent));
@@ -833,10 +855,16 @@ function onMessage(ws, m) {
       useAbility(e, m.s, d, now);
       break;
     }
-    case 'buy': case 'reroll': case 'ready': { // rogue-like shop
+    case 'buy': case 'draft': case 'reroll': case 'ready': { // rogue-like shop
       if (!e.rg || G.phase !== 'shop') return;
       if (m.t === 'buy') { if (buy(e, m.i, m.to)) cast(scores()); }
-      else if (m.t === 'reroll') { if (e.rg.gold >= RG.price.reroll) { e.rg.gold -= RG.price.reroll; rollOffers(e); } }
+      else if (m.t === 'draft') takeDraft(e, m.i, m.to);
+      else if (m.t === 'reroll') { // new offers: a re-roll token if you have one, gold if not. The free pick only takes tokens.
+        const draft = m.what === 'draft';
+        if (draft && (!e.rg.draft || e.rg.draft.some(d => d.sold))) return;
+        if (e.rg.rerolls > 0) e.rg.rerolls--; else if (!draft && e.rg.gold >= RG.price.reroll) e.rg.gold -= RG.price.reroll; else return;
+        if (draft) rollDraft(e); else rollOffers(e);
+      }
       else {
         e.ready = true;
         if (humans().every(h => h.ready)) G.phaseUntil = Math.min(G.phaseUntil, now + 1500); // everyone is done shopping: start early

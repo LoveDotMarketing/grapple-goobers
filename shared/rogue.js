@@ -6,6 +6,7 @@ export const RG = {
   rounds: 7, shopMs: 30000, startGold: 200, roundGold: 60,
   price: { gun: 90, wmod: 110, abil: 140, amod: 90, aug: 160, reroll: 25 },
   offers: 6, modsPerGun: 2, modsPerAbility: 2,
+  draft: 3, startRerolls: 1, roundRerolls: 1, // free pick: choose 1 of this many before every round; re-roll tokens you start with and get each round
   // score and gold for bonking things
   player: { score: 100, gold: 50 },
   gremlin: [[10, 5], [50, 25], [12, 6], [12, 6], [15, 8], [12, 6]], // [score, gold] per HORDE kind
@@ -65,9 +66,10 @@ export const STATS = [
   { key: 'dmg', name: '+3% damage', icon: '💪', color: 0xff8a1f },
   { key: 'rate', name: '+3% fire speed', icon: '⚡', color: 0x3fe0ff },
   { key: 'jump', name: '+3% jump height', icon: '🦘', color: 0x5be04a },
+  { key: 'reroll', name: '+1 re-roll', icon: '🎲', color: 0xc65bff }, // not a stat: a token for new offers in the shop
 ];
 
-export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0] });
+export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null });
 const has = (b, k) => !!b && b.augs.includes(k);
 
 // The Goober's own numbers after augments and map bonuses.

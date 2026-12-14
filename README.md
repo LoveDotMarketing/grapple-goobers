@@ -78,6 +78,9 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
   (plus 400 for the last hit). Most score after round 7 is the Grand Goober.
 - **Gold** comes from the same things (a Goober 50, a gremlin 5 to 25) plus 60 for everyone after each round.
 - **You start with only the Pew Pew** and keep every gun you find or buy, through bonks and rounds.
+- **A free pick** before every round: choose one of three things, for nothing.
+- **Re-rolls** (🎲) swap the free picks or the shop offers for new ones. You start with one, get one more each round,
+  and can find more as glowing 🎲 icons on the map. With none left, new shop offers cost 25 gold.
 - **The shop** opens for 30 seconds before every round (press "I am ready" to skip the wait when everyone is done).
   It offers six things, different for each Goober, and new offers cost 25 gold:
   - **Guns** (90 gold).

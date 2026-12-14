@@ -112,8 +112,8 @@ UI.initLobby({
 });
 RUI.initShop({
   rg: () => S.rg,
-  buy: (i, to) => send({ t: 'buy', i, to }),
-  reroll: () => send({ t: 'reroll' }),
+  take: (src, i, to) => send({ t: src === 'draft' ? 'draft' : 'buy', i, to }),
+  reroll: what => send({ t: 'reroll', what }),
   ready: () => send({ t: 'ready' }),
   redraw: () => RUI.renderShop(S),
 });
