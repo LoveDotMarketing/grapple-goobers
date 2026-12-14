@@ -6,15 +6,15 @@ export const RG = {
   // classRound = the shop before this round is where everyone picks a class
   rounds: 7, shopMs: 45000, classRound: 3, class2Round: 6, // class2Round: power up your class or add a second one
   startGold: 200, roundGold: 60,
-  price: { gun: 90, wmod: 110, abil: 140, amod: 90, aug: 160, pow: 180, reroll: 25 },
+  price: { gun: 45, wmod: 55, abil: 70, amod: 45, aug: 80, pow: 90, reroll: 25 },
   offers: 6, modsPerGun: 3, modsPerAbility: 3, // slots count DIFFERENT modifiers; getting the same one again stacks it
   cap: { rate: 4, crit: 1, leech: 0.6, speed: 2, cdMin: 0.25 }, // stacking stops here: fire speed x4, 100% lucky, 60% healing, run speed x2, cooldowns never below a quarter
   letterEvery: 20000, letterFirst: 9000, letterMove: 30000, letterGold: 20, // B-O-N-K letters: how often a new one appears, how often each one hops to a new spot, gold for a letter you already have
   draft: 3, startRerolls: 1, roundRerolls: 1, // free pick: choose 1 of this many before every round; re-roll tokens you start with and get each round
   // score and gold for bonking things
   player: { score: 100, gold: 50 },
-  gremlin: [[10, 5], [50, 25], [12, 6], [12, 6], [15, 8], [12, 6]], // [score, gold] per HORDE kind
-  bossPer: 12, bossKill: { score: 400, gold: 150 }, // 1 score per this much damage to a giant (gold is half), plus a bonus for the last hit
+  gremlin: [[10, 7.5], [50, 37.5], [12, 9], [12, 9], [15, 12], [12, 9]], // [score, gold] per HORDE kind (elites x2, mini bosses x8)
+  bossPer: 12, bossGold: 0.75, bossKill: { score: 400, gold: 225 }, // 1 score per this much damage to a giant (and bossGold gold), plus a bonus for the last hit
 };
 
 // Round plan: odd rounds are Goober vs Goober, even rounds are everyone vs the horde, round 7 is everyone vs everyone AND a giant.

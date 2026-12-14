@@ -76,21 +76,21 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
   free-for-all with giants stomping about: one, plus one more for every 3 Goobers in the room (bots count), up to four.
 - **Score wins**, not bonks. Bonking a Goober is 100 score, a gremlin 10 to 50, and hurting a giant gives score as you go
   (plus 400 for the last hit). Most score after round 7 is the Grand Goober.
-- **Gold** comes from the same things (a Goober 50, a gremlin 5 to 25) plus 60 for everyone after each round.
+- **Gold** comes from the same things (a Goober 50, a gremlin 7.5 to 37.5, giants as you hurt them) plus 60 for everyone after each round.
 - **You start with only the Pew Pew** and keep every gun you find or buy, through bonks and rounds.
 - **A free pick** before every round: choose one of three things, for nothing.
 - **Re-rolls** (🎲) swap the free picks or the shop offers for new ones. You start with one, get one more each round,
   and can find more as glowing 🎲 icons on the map. With none left, new shop offers cost 25 gold.
 - **The shop** opens for 45 seconds before every round (press "I am ready" to skip the wait when everyone is done).
   It offers six things, different for each Goober, and new offers cost 25 gold:
-  - **Guns** (90 gold).
-  - **Gun modifiers** (110): go on one gun, three different ones per gun, and the same one again stacks. Rapid Fire, Heavy Rounds, Lucky Shots, Leech, Big Bang, Steady Aim.
-  - **Abilities** (140): two slots, **Q** and **E**. Zoom Dash, Blink, Mega Leap, Snack Break, Bubble, Bonk Wave, Frenzy, Big Bomb.
+  - **Guns** (45 gold).
+  - **Gun modifiers** (55): go on one gun, three different ones per gun, and the same one again stacks. Rapid Fire, Heavy Rounds, Lucky Shots, Leech, Big Bang, Steady Aim.
+  - **Abilities** (70): two slots, **Q** and **E**. Zoom Dash, Blink, Mega Leap, Snack Break, Bubble, Bonk Wave, Frenzy, Big Bomb.
     Buying one for a full slot replaces what was there.
-  - **Ability modifiers** (90): go on one ability, three different ones per ability, and the same one again stacks. Quick, Mighty, Soothing.
-  - **Augments** (160): change your Goober, and stack when you get one again. Thick Skin, Zoomy Legs, Regrow, Spiky, Gold Magnet, Glass Cannon, Vampire,
+  - **Ability modifiers** (45): go on one ability, three different ones per ability, and the same one again stacks. Quick, Mighty, Soothing.
+  - **Augments** (80): change your Goober, and stack when you get one again. Thick Skin, Zoomy Legs, Regrow, Spiky, Gold Magnet, Glass Cannon, Vampire,
     Second Wind, Air Hop, Parting Gift, Fidgety, Gremlin Hunter.
-- **Powers** (180 gold, or a free pick): "when this happens, do that" effects that are built to feed each other, and they stack.
+- **Powers** (90 gold, or a free pick): "when this happens, do that" effects that are built to feed each other, and they stack.
   Hits can start fires (Hot Shots), chill (Brain Freeze) and arc lightning (Chain Lightning). Bonks set off Fireworks, which
   can bonk more things. Moving fast leaves a Comet Trail, big falls make a Meteor Landing, abilities trigger Show-off novas.
   Orbitals and Static Field hurt whatever gets close. Momentum, Last Laugh, Soul Jar and Dragon Hoard make your guns hit harder

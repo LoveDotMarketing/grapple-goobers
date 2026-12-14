@@ -549,7 +549,7 @@ const mobApi = {
   onMobHurt(by, m, amt, w) {
     if (!by.rg) return;
     onDealt(by, amt, w);
-    if (m.horde === undefined && !m.mini) { by.bossAcc = (by.bossAcc || 0) + amt; const n = Math.floor(by.bossAcc / RG.bossPer); if (n) { by.bossAcc -= n * RG.bossPer; award(by, n, n / 2); } }
+    if (m.horde === undefined && !m.mini) { by.bossAcc = (by.bossAcc || 0) + amt; const n = Math.floor(by.bossAcc / RG.bossPer); if (n) { by.bossAcc -= n * RG.bossPer; award(by, n, n * RG.bossGold); } }
   },
   onMobKill(by, m) { // elites are worth double, mini bosses eight times, the little ones from a Splitting gremlin a third
     if (m.horde !== undefined) { const g = RG.gremlin[m.horde] || RG.gremlin[0], k = m.big === 2 ? 8 : m.big === 1 ? 2 : m.small ? 0.34 : 1; award(by, g[0] * k, g[1] * k); }
