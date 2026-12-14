@@ -54,6 +54,7 @@ export const sfx = {
   hit() { tone('square', 1500, 1300, 0.045, 0.16); },
   hurt() { tone('sawtooth', 240, 110, 0.16, 0.28); },
   bonk(v = 1) { tone('sine', 520, 110, 0.28, 0.5 * v); tone('square', 260, 60, 0.2, 0.15 * v); },
+  slot(v = 1) { for (let i = 0; i < 9; i++) tone('square', 700 + (i % 3) * 250, 700 + (i % 3) * 250, 0.03, 0.1 * v, i * 0.09); }, // a gamble machine's reels spinning
   tick() { tone('square', 1100, 1100, 0.025, 0.08); },
   beep() { tone('square', 660, 660, 0.12, 0.2); },
   go() { tone('square', 990, 990, 0.3, 0.25); tone('square', 1320, 1320, 0.3, 0.2, 0.05); },

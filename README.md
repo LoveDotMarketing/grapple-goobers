@@ -42,6 +42,7 @@ Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need
 | Right click / E | Grapple zip - hold to fly to the spot, keep holding to hang there |
 | 1-5 / mouse wheel | Swap guns |
 | R | Drop the gun you are holding (not the pistol). It lies there for 45 seconds for anyone to grab |
+| F | Rogue-like: play a gamble machine you are standing at |
 | Tab | Scores |
 | Esc | Menu (mouse speed, volume, shadows, cartoon outlines) |
 | K | Vote to skip a monster round |
@@ -119,6 +120,12 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
   After the third, or for a letter you already have, a letter is worth 20 gold.
   stronger), Speedster (fast, extra air hop), Elementalist (fire, frost and lightning stronger), Sharpshooter (gun damage and
   headshots), Wizard (better abilities), Tycoon (gold, cheaper shop, re-rolls), Reaper (heals on bonks, built-in Soul Jar).
+- **Gamble machines** (two of each kind on every map): walk up and press **F**. The first play costs 10 gold and every play
+  doubles that machine's price for you (10, 20, 40, 80...), back to 10 every round.
+  - 🔫 **Gun Gamble** plays for the gun you are holding: 50% it stacks one of that gun's modifiers (a random new one if the
+    gun has none), 35% nothing, 15% it takes a modifier stack away.
+  - 🔮 **Power Gamble**: 30% it stacks one of your augments, 20% one of your powers (a random new one if you have none of
+    that sort), 35% nothing, 15% it takes away a stack of an augment or power.
 - **Little permanent bonuses** (glowing icons on the map): +6 max health, +2% speed, +3% damage, +3% fire speed, +3% jump.
 - **Your build** is shown next to the shop, and under the scores when you hold **Tab** in a round. The corner of the
   screen shows your gold, score and the two ability keys with their cooldowns.

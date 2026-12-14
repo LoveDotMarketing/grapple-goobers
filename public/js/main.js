@@ -5,7 +5,7 @@ import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MI
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { HordeView } from './horde.js';
 import * as RUI from './rogue.js';
-import { RG, ABILITIES, STATS, CLASSES, KIND_NAME, bodyStats, gunFor, abilityFor, augCount } from '/shared/rogue.js';
+import { RG, ABILITIES, STATS, CLASSES, KIND_NAME, bodyStats, gunFor, abilityFor, augCount, SLOTS, slotPrice, WMODS, AUGMENTS, POWERS } from '/shared/rogue.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE, setDetail } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
 import { FX, CONFETTI } from './fx.js';
@@ -450,6 +450,18 @@ function placeMe(y) {
   UI.hudWeapons(me.inv, me.cur); UI.hudHealth(me.hp); UI.show('dead', false);
 }
 
+// the gamble machine I am standing at, if any (rogue-like)
+function nearMachine() {
+  let best = null, bd = 2.6;
+  for (const p of S.pickups) { if (p.p.k !== 'm') continue; const d = Math.hypot(p.p.x - me.x, p.p.z - me.z); if (d < bd && Math.abs(p.p.y - me.y) < 2.5) { bd = d; best = p; } }
+  return best;
+}
+// the price over every machine is MY price, which changes as I play
+function machinePrices() {
+  if (!S.rg) return;
+  for (const p of S.pickups) if (p.p.k === 'm') p.setPrice('🪙 ' + slotPrice(S.rg.b, p.p.t));
+}
+const ITEM = { wmod: WMODS, aug: AUGMENTS, pow: POWERS };
 function switchGun(w) {
   if (!(me.inv & (1 << w)) || w === me.cur) return;
   me.cur = w; me.burstLeft = 0; setViewGun(w); UI.hudWeapons(me.inv, me.cur);
@@ -471,6 +483,7 @@ function startRound(m) {
   loadMap(m.map);
   for (const p of S.pickups) { scene.remove(p.g); p.dispose(); }
   S.pickups = m.pickups.map(a => { const p = makePickup({ k: a[0], t: a[1], x: a[2], y: a[3], z: a[4], on: !!a[5] }); scene.add(p.g); return p; });
+  machinePrices();
   for (const pr of S.projs.values()) scene.remove(pr.mesh);
   S.projs.clear();
   for (const r of S.players.values()) { r.alive = false; r.fresh = true; r.g.visible = false; r.rope.visible = false; if (r.rag) endRag(r); }
@@ -611,7 +624,7 @@ const H = {
   rg(m) { // my build changed (bought something, found a bonus, earned gold)
     S.rogue = true; S.rg = m; S.st = bodyStats(m.b); UI.setMaxHp(S.st.maxHp);
     if (me.inv !== m.inv) { me.inv = m.inv; UI.hudWeapons(me.inv, me.cur); }
-    UI.hudHealth(me.hp); RUI.hudBuild(S);
+    UI.hudHealth(me.hp); RUI.hudBuild(S); machinePrices();
     if (S.phase === 'shop') RUI.renderShop(S);
   },
   shop(m) { // 30 seconds of shopping before the next round
@@ -788,6 +801,22 @@ const H = {
       sfx.boost(); UI.announce('', `${BOOSTS[m.b].icon} ${BOOSTS[m.b].name}!`, 1700);
     }
   },
+  slot(m) { // what my game on a gamble machine did
+    if (m.r === 'poor') { sfx.nope(); UI.announce('', `Not enough gold: this machine costs 🪙 ${m.cost}`, 1600); return; }
+    sfx.slot();
+    const M = SLOTS[m.s], I = m.c && ITEM[m.c][m.k], what = I ? `${I.icon} ${I.name}` : '', on = m.c === 'wmod' ? ` on your ${WEAPONS[m.w].silly}` : '';
+    setTimeout(() => {
+      if (m.r === 'win') { sfx.win(); UI.announce('🎰 WIN!', `+1 ${what}${on} (now x${m.n})`, 2600); UI.addFeed(`🎰 ${M.name}: you won +1 <b>${esc(what)}</b>${esc(on)}`); }
+      else if (m.r === 'lose') { sfx.hurt(); UI.announce('💀 Ouch', `The machine took a stack of ${what}${on}${m.n ? ` (now x${m.n})` : ' (gone)'}`, 2600); UI.addFeed(`💀 ${M.name} took a stack of <b>${esc(what)}</b>`); }
+      else if (m.r === 'safe') { sfx.nope(); UI.announce('', '💀 It tried to take something, but you had nothing it could take!', 2000); }
+      else { sfx.nope(); UI.announce('', '🎰 Nothing happened. Try again?', 1600); }
+    }, 900);
+  },
+  slotfx(m) { // somebody played a gamble machine: spin its reels
+    const p = S.pickups[m.i]; if (!p || !p.spin) return;
+    p.spin(m.r, performance.now() / 1000);
+    if (m.id !== S.id) sfx.slot(volAt(p.p.x, p.p.y, p.p.z) * 0.6);
+  },
   drop(m) { // somebody (maybe you) dropped a gun with R
     if (m.id !== S.id) return;
     me.inv = m.inv; me.cur = -1; switchGun(m.cur); UI.hudWeapons(me.inv, me.cur);
@@ -883,6 +912,7 @@ document.addEventListener('keydown', e => {
   K[e.code] = true;
   if (S.inRound && e.code.startsWith('Digit')) { const w = Number(e.code.slice(5)) - 1; if (w >= 0 && w < GUN_COUNT) switchGun(w); }
   if (S.phase === 'vote') { if (e.code === 'KeyY') vote(true); else if (e.code === 'KeyN') vote(false); }
+  if (S.inRound && e.code === 'KeyF' && me.alive && S.rogue) { const mc = nearMachine(); if (mc) send({ t: 'slot', i: S.pickups.indexOf(mc) }); }
   if (S.inRound && e.code === 'KeyR' && me.alive) { if (me.cur > 0) send({ t: 'drop', w: me.cur }); else UI.announce('', 'You cannot drop the Pew Pew', 1200); }
   if (S.inRound && S.rogue && (e.code === 'KeyQ' || e.code === 'KeyE')) useAbility(e.code === 'KeyQ' ? 0 : 1);
   if (S.inRound && S.mode === 'boss' && !S.rogue && e.code === 'KeyK' && !S.skipped) { S.skipped = true; send({ t: 'skip' }); sfx.tick(); }
@@ -1197,6 +1227,11 @@ function updateHud(now) {
     { // what is protecting or boosting me right now
       const tag = (me.safe && now > S.warmEnd + 1600 ? '🛡️ Nothing can hurt you ' : '') + (now < me.frenzyUntil ? `😤 FRENZY ${Math.ceil((me.frenzyUntil - now) / 1000)}s ` : '') + (now < S.chillUntil ? '❄️ Slowed ' : '');
       if (tag !== S.buffHud) { S.buffHud = tag; $('buffs').textContent = tag; }
+    }
+    { // standing at a gamble machine: say what F does and what it costs
+      const mc = S.rogue && me.alive && S.rg ? nearMachine() : null;
+      const txt = mc ? `Press F: ${SLOTS[mc.p.t].icon} ${SLOTS[mc.p.t].name} for 🪙 ${slotPrice(S.rg.b, mc.p.t)}` + (mc.p.t === 0 ? ` on your ${WEAPONS[me.cur].silly}` : '') : '';
+      if (txt !== S.useHud) { S.useHud = txt; $('useHint').textContent = txt; $('useHint').classList.toggle('hidden', !txt); }
       if (now < me.frenzyUntil && Math.random() < 0.3) fx.spark(me.x + (Math.random() - 0.5), me.y + 0.3, me.z + (Math.random() - 0.5), 0, 3, 0, 0.5, 0.1, -2, 0xff5a3c);
     }
     $('grapFill').style.width = (me.grapple ? 100 : clamp(1 - (me.grappleReady - now) / (350 * S.st.grapple), 0, 1) * 100) + '%';

@@ -2,7 +2,7 @@
 // plus pickups and name tags.
 import * as THREE from 'three';
 import { WEAPONS, BOOSTS } from '/shared/constants.js';
-import { STATS } from '/shared/rogue.js';
+import { STATS, SLOTS } from '/shared/rogue.js';
 import { buildGun } from './character.js';
 
 let gridTex = null;
@@ -211,6 +211,12 @@ const beamGeo = new THREE.CylinderGeometry(0.1, 0.3, 11, 8, 1, true).translate(0
 const padGeo = new THREE.CylinderGeometry(0.75, 0.75, 0.06, 20);
 const beaconGeo = new THREE.CylinderGeometry(0.16, 0.42, 16, 10, 1, true).translate(0, 8, 0);
 
+// gamble machine parts
+const REEL = ['🍒', '🔔', '💎', '⭐', '💀'];
+const macBodyGeo = new THREE.BoxGeometry(1.1, 2, 0.8), macRimGeo = new THREE.BoxGeometry(1.22, 2.12, 0.92), macFaceGeo = new THREE.PlaneGeometry(0.95, 0.5);
+const macFaceMat = new THREE.MeshBasicMaterial({ color: 0x2b1b4b }), macTopGeo = new THREE.SphereGeometry(0.22, 12, 8), macStickGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.8, 6);
+const macStickMat = new THREE.MeshBasicMaterial({ color: 0x9aa0b4 }), macKnobGeo = new THREE.SphereGeometry(0.13, 10, 8);
+
 // p: { k: 'g' | 'b', t: type, x, y, z, on }
 export function makePickup(p) {
   const g = new THREE.Group();
@@ -247,13 +253,37 @@ export function makePickup(p) {
     pad.material.color.setHex(B.color); pad.material.opacity = 0.95;
     bonus = { gem, icon, label, beam, rings };
   }
+  // A gamble machine (rogue-like): a chunky cabinet in its own colour, three reels that spin when someone plays,
+  // a lever, its name on top, and the price for YOU floating over it.
+  let mac = null;
+  if (p.k === 'm') {
+    const M = SLOTS[p.t] || SLOTS[0], glow = () => new THREE.MeshBasicMaterial({ color: M.color, transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const body = new THREE.Mesh(macBodyGeo, new THREE.MeshBasicMaterial({ color: M.color })); body.position.y = 1.0;
+    const rim = new THREE.Mesh(macRimGeo, gemRimMat); rim.position.y = 1.0;
+    const face = new THREE.Mesh(macFaceGeo, macFaceMat); face.position.set(0, 1.35, 0.42);
+    const top = new THREE.Mesh(macTopGeo, new THREE.MeshBasicMaterial({ color: 0xffd23f })); top.position.y = 2.08;
+    const stick = new THREE.Mesh(macStickGeo, macStickMat); stick.position.set(0.68, 1.35, 0);
+    const knob = new THREE.Mesh(macKnobGeo, new THREE.MeshBasicMaterial({ color: 0xff3b3b })); knob.position.set(0.68, 1.75, 0);
+    const reels = [-0.3, 0, 0.3].map(x => { const r = new THREE.Sprite(new THREE.SpriteMaterial({ map: iconTexture(REEL[0], 0xffffff) })); r.scale.set(0.28, 0.28, 1); r.position.set(x, 1.35, 0.47); return r; });
+    const name = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture(M.icon + ' ' + M.name.toUpperCase(), M.color), transparent: true })); name.scale.set(3.4, 0.64, 1); name.position.y = 2.75;
+    const price = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture('🪙 ?', 0xffd23f), transparent: true })); price.scale.set(2.2, 0.42, 1); price.position.y = 3.3;
+    const beam = new THREE.Mesh(beamGeo, glow());
+    g.add(body, rim, face, top, stick, knob, ...reels, name, price, beam);
+    g.rotation.y = Math.random() * Math.PI * 2;
+    pad.material.color.setHex(M.color); pad.material.opacity = 0.95; pad.scale.setScalar(1.4);
+    mac = { body, top, knob, reels, name, price, beam, spinT: -1, spinEnd: 0, res: null, priceTxt: '' };
+  }
   const obj = {
     g, item, pad, p,
+    // gamble machines: the price shown is the one for this player
+    setPrice(txt) { if (!mac || txt === mac.priceTxt) return; mac.priceTxt = txt; mac.price.material.map = labelTexture(txt, 0xffd23f); mac.price.material.needsUpdate = true; },
+    // somebody played it: spin the reels, then stop on the result
+    spin(r, t) { if (!mac) return; mac.spinT = t; mac.spinEnd = t + 0.9; mac.res = r; },
     setType(t) {
       p.t = t;
       item.clear();
       if (ltr) { ltr.sp.material.map = letterTexture('BONK'[t] || 'B'); ltr.sp.material.needsUpdate = true; return; }
-      if (bonus) return; // a bonus keeps the look it was built with
+      if (bonus || mac) return; // a bonus or machine keeps the look it was built with
       if (p.k === 'g') {
         const gun = buildGun(t); gun.scale.setScalar(2.3); gun.position.z = 0.2; item.add(gun);
         pad.material.color.setHex(WEAPONS[t].color); beacon.material.color.setHex(WEAPONS[t].color);
@@ -266,6 +296,22 @@ export function makePickup(p) {
     },
     setOn(on) { p.on = on; g.visible = on; },
     update(t) {
+      if (mac) {
+        const spinning = t < mac.spinEnd;
+        if (spinning) { // reels flick through faces, the lever is down
+          if (Math.floor(t * 18) !== mac.lastFlick) { mac.lastFlick = Math.floor(t * 18); for (const r of mac.reels) r.material.map = iconTexture(REEL[Math.floor(Math.random() * REEL.length)], 0xffffff); }
+          mac.knob.position.y = 1.15; mac.top.material.color.setHex(Math.floor(t * 10) % 2 ? 0xffffff : 0xffd23f);
+        } else if (mac.res) { // stop on the result: three diamonds, three skulls, or a mixed bag
+          const r = mac.res; mac.res = null; mac.knob.position.y = 1.75;
+          const face = r === 'win' ? [2, 2, 2] : r === 'lose' ? [4, 4, 4] : [0, 1, 3];
+          mac.reels.forEach((s, i) => { s.material.map = iconTexture(REEL[face[i]], 0xffffff); });
+          mac.flash = t + 1.2; mac.flashC = r === 'win' ? 0x5be04a : r === 'lose' ? 0xff3b3b : 0xffd23f;
+        }
+        if (!spinning) mac.top.material.color.setHex(t < (mac.flash || 0) && Math.floor(t * 8) % 2 ? mac.flashC : 0xffd23f);
+        mac.name.position.y = 2.75 + Math.sin(t * 2 + p.x) * 0.08; mac.price.position.y = 3.3 + Math.sin(t * 2 + p.x) * 0.08;
+        mac.beam.material.opacity = 0.3 + Math.sin(t * 3 + p.z) * 0.12;
+        return;
+      }
       if (ltr) {
         const c = RAINBOW[Math.floor(t * 2) % RAINBOW.length];
         ltr.sp.position.y = 1.5 + Math.sin(t * 2.5) * 0.2; ltr.sp.material.rotation = Math.sin(t * 2) * 0.15;
@@ -286,6 +332,7 @@ export function makePickup(p) {
     dispose() {
       pad.material.dispose(); if (beacon) beacon.material.dispose();
       if (ltr) { ltr.sp.material.dispose(); ltr.beam.material.dispose(); for (const r of ltr.rings) r.material.dispose(); }
+      if (mac) { for (const m of [mac.body.material, mac.top.material, mac.knob.material, mac.name.material, mac.price.material, mac.beam.material, ...mac.reels.map(r => r.material)]) m.dispose(); }
       if (bonus) { bonus.gem.material.dispose(); bonus.icon.material.dispose(); bonus.label.material.dispose(); bonus.beam.material.dispose(); for (const r of bonus.rings) r.material.dispose(); }
     },
   };

@@ -12,7 +12,7 @@ import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from 
 import { NavGrid, initBot, updateBot, botHurt, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
-import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, GMODS, MYTHICS, BONK, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod } from './shared/rogue.js';
+import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, GMODS, MYTHICS, BONK, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod, SLOTS, slotPrice, slotRoll } from './shared/rogue.js';
 import * as Powers from './server/powers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -196,6 +196,23 @@ function dropGun(e, w, now) {
   cast({ t: 'pon', i, k: w, x: p.x, y: p.y, z: p.z });
   if (e.rg) e.rgDirty = true;
 }
+// F at a gamble machine (rogue-like)
+function playSlot(e, i, now) {
+  const p = G.pickups[i], b = e.rg;
+  if (!b || !p || p.k !== 'm' || !e.alive || G.phase !== 'playing' || now < G.warmUntil || now < (e.slotAt || 0)) return;
+  if (Math.hypot(e.x - p.x, e.z - p.z) > 3 || Math.abs(e.y - p.y) > 2.5) return;
+  const s = p.t, cost = slotPrice(b, s);
+  if (b.gold < cost) { send(e.ws, { t: 'slot', i, s, r: 'poor', cost }); return; }
+  e.slotAt = now + 900;
+  b.gold -= cost; if (!b.slot) b.slot = [0, 0]; b.slot[s]++;
+  const hp0 = bodyStats(b).maxHp, out = slotRoll(b, s, e.cur);
+  const hp1 = bodyStats(b).maxHp; // Thick Skin or Glass Cannon may have come or gone
+  if (hp1 > hp0) e.hp += hp1 - hp0; e.hp = Math.min(e.hp, hp1);
+  if (out.c === 'pow' || out.c === 'aug') G.showDirty = true;
+  send(e.ws, { t: 'slot', i, s, cost, w: e.cur, ...out });
+  cast({ t: 'slotfx', i, id: e.id, r: out.r });
+  sendRg(e);
+}
 function buildPickups() {
   G.pickups = [];
   const m = G.map, s = G.settings, bonus = G.fx === 'bonus'; // a bonus round has guns and boosts everywhere
@@ -212,6 +229,15 @@ function buildPickups() {
   if (G.rogue) { // B-O-N-K letters: two empty slots that the letter timer fills in, up on roofs and other high places
     G.letterSpots = letterSpots(m); G.letterAt = Date.now() + 4000 + RG.letterFirst;
     for (let i = 0; i < 2; i++) G.pickups.push({ k: 'l', t: 0, x: 0, y: -50, z: 0, on: false, at: Infinity, until: 0 });
+  }
+  if (G.rogue) { // gamble machines: two of each kind, spread out, on spots no boost or gun is using
+    const taken = m.gunSpots.concat(bs), spots = [];
+    for (const c of shuffle(m.boostSpots.filter(b => !bs.includes(b))).concat(shuffle(m.spawns.slice()))) {
+      if (spots.length >= 4) break;
+      if (spots.some(q => Math.hypot(q.x - c.x, q.z - c.z) < 14) || taken.some(q => Math.hypot(q.x - c.x, q.z - c.z) < 2.5)) continue;
+      spots.push(c);
+    }
+    spots.forEach((c, i) => G.pickups.push({ k: 'm', t: i % 2, x: c.x, y: c.y, z: c.z, on: true, at: Infinity }));
   }
   if (G.rogue) { // little permanent bonuses lying around the map; each can be grabbed once per round
     const n = Math.min(m.spawns.length, 5 + humans().length * 2);
@@ -626,7 +652,7 @@ function onDealt(e, amt, w) {
   const L = gunFor(w, e.rg, false).leech;
   if (L) { e.leechAcc = (e.leechAcc || 0) + amt * L; if (e.leechAcc >= 1) { const n = Math.floor(e.leechAcc); e.leechAcc -= n; heal(e, n); } }
 }
-const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, gmods: e.rg.gmods, banish: e.rg.banish, banned: e.rg.banned, bonkN: e.rg.bonkN, pendDouble: e.rg.pendDouble, pendMyth: e.rg.pendMyth, myth: e.rg.myth, pows: e.rg.pows, cls: e.rg.cls, xcls: e.rg.xcls, clsUp: e.rg.clsUp, letters: e.rg.letters, bonk: e.rg.bonk, pend: e.rg.pend }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
+const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, gmods: e.rg.gmods, banish: e.rg.banish, banned: e.rg.banned, bonkN: e.rg.bonkN, pendDouble: e.rg.pendDouble, pendMyth: e.rg.pendMyth, myth: e.rg.myth, pows: e.rg.pows, cls: e.rg.cls, xcls: e.rg.xcls, clsUp: e.rg.clsUp, letters: e.rg.letters, bonk: e.rg.bonk, pend: e.rg.pend, slot: e.rg.slot }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
 const sendRg = e => { e.rgDirty = false; if (e.ws) send(e.ws, rgMsg(e)); };
 
 // Everything this Goober could be offered right now: guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
@@ -731,7 +757,7 @@ function toShop() {
   G.phase = 'shop'; G.phaseUntil = Date.now() + RG.shopMs;
   for (const e of G.ents.values()) {
     if (!e.rg) e.rg = newBuild();
-    e.alive = false; e.ready = false; e.rg.draft = null; rollOffers(e); rollDraft(e);
+    e.alive = false; e.ready = false; e.rg.draft = null; e.rg.slot = [0, 0]; rollOffers(e); rollDraft(e); // gamble machines go back to their first price
     if (G.round > 0) { e.rg.rerolls += RG.roundRerolls + lv(e.rg, 'tycoon', 0, 1, 2); e.rg.banish++; } // from round 2 on: one banish to use each shop
     e.rg.need = !e.rg.cls && G.round + 1 >= RG.classRound; // time to choose a class
     if (e.rg.cls && !e.rg.r6 && G.round + 1 >= RG.class2Round) { e.rg.r6 = true; e.rg.pend++; } // round 6: one more class choice
@@ -778,6 +804,7 @@ function doPickups(now) {
       }
       continue;
     }
+    if (p.k === 'm') continue; // gamble machines are played with F, not walked into
     if (p.drop && now >= p.until) { p.on = false; cast({ t: 'pick', i, id: 0 }); continue; } // a dropped gun nobody wanted fades away
     for (const e of G.ents.values()) {
       if (!e.alive) continue;
@@ -1039,7 +1066,8 @@ function onMessage(ws, m) {
       sendRg(e); cast(scores());
       break;
     }
-    case 'drop': dropGun(e, m.w, now); break; // R: leave a gun on the floor for somebody else
+    case 'drop': dropGun(e, m.w, now); break;
+    case 'slot': if (Number.isInteger(m.i)) playSlot(e, m.i, now); break; // F at a gamble machine // R: leave a gun on the floor for somebody else
     case 'abil': { // rogue-like: use the ability on Q (0) or E (1)
       if (!e.rg || !e.alive || G.phase !== 'playing' || now < G.warmUntil || (m.s !== 0 && m.s !== 1)) return;
       let d = vec3(m.d) ? m.d : [0, 0, -1];

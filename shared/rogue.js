@@ -20,6 +20,7 @@ export const RG = {
   // score and gold for bonking things
   player: { score: 100, gold: 75 },
   gremlin: [[10, 7.5], [50, 37.5], [12, 9], [12, 9], [15, 12], [12, 9]], // [score, gold] per HORDE kind (elites x2, mini bosses x8)
+  slotCost: 10, // a gamble machine's first play; every play doubles it (per Goober, per kind of machine, back to this every round)
   bossPer: 12, bossGold: 0.75, bossKill: { score: 400, gold: 225 }, // 1 score per this much damage to a giant (and bossGold gold), plus a bonus for the last hit
 };
 
@@ -159,12 +160,45 @@ export const STATS = [
 ];
 
 export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null, pows: [], cls: null, xcls: [], clsUp: false, pend: 0, r6: false, letters: 0, bonk: false,
-  gmods: {}, banish: 0, banned: [], bonkN: 0, pendDouble: 0, pendMyth: null, myth: null });
+  gmods: {}, banish: 0, banned: [], bonkN: 0, pendDouble: 0, pendMyth: null, myth: null, slot: [0, 0] });
 // xcls = extra classes (at normal strength); clsUp = the first class is powered up (only ever once); pend = class choices waiting for the next shop;
 // letters = which of B-O-N-K this Goober has found (bits 1, 2, 4, 8); bonkN = how many times they have spelled it (rewards: 1 a class choice,
 // 2 double a power, 3 a mythic power); bonk = all three rewards are done. gmods = tier 2 and 3 gun modifiers per gun; banish = banish tokens;
 // banned = things banished from this Goober's shop ('kind:key'); pendDouble / pendMyth = B-O-N-K choices waiting for the next shop; myth = the mythic power
 export const BONK = 'BONK';
+
+// ---- gamble machines on the map (rogue-like; walk up and press F) ----
+// odds = [win, power win, nothing, lose]: they add up to 1.
+export const SLOTS = [
+  { key: 'gun', name: 'Gun Gamble', icon: '🔫', color: 0xff5fa2, desc: 'Plays for a gun modifier stack on the gun you are holding', odds: [0.5, 0, 0.35, 0.15] },
+  { key: 'body', name: 'Power Gamble', icon: '🔮', color: 0x3fe0ff, desc: 'Plays for an augment or power stack', odds: [0.3, 0.2, 0.35, 0.15] },
+];
+export const slotPrice = (b, s) => RG.slotCost * Math.pow(2, (b && b.slot && b.slot[s]) || 0);
+const kindsOf = list => [...new Set(list || [])];
+const countOf = (list, k) => (list || []).filter(x => x === k).length;
+// Play machine s (0 gun, 1 augment/power) for build b while holding gun w. Changes b and says what happened:
+// r = 'win' | 'none' | 'lose' | 'safe' (it tried to take something, but there was nothing to take); c = 'wmod' | 'aug' | 'pow'; k = which one; n = stacks now.
+// A win stacks something you already have; if you have nothing of that sort yet, you get a random new one (never one you banished).
+export function slotRoll(b, s, w, rnd = Math.random) {
+  const O = SLOTS[s].odds, r = rnd(), pick = a => a[Math.floor(rnd() * a.length)];
+  const fresh = (c, all) => Object.keys(all).filter(k => !(b.banned || []).includes(c + ':' + k));
+  const listOf = c => c === 'wmod' ? (b.mods[w] || (b.mods[w] = [])) : c === 'aug' ? b.augs : b.pows;
+  const gain = (c, all) => {
+    const list = listOf(c), have = kindsOf(list), f = fresh(c, all), k = have.length ? pick(have) : f.length ? pick(f) : null;
+    if (!k) return { r: 'none' };
+    list.push(k); return { r: 'win', c, k, n: countOf(list, k) };
+  };
+  if (r >= 1 - O[3]) { // lose a stack
+    const pool = s === 0 ? kindsOf(b.mods[w]).map(k => ['wmod', k]) : [...kindsOf(b.augs).map(k => ['aug', k]), ...kindsOf(b.pows).map(k => ['pow', k])];
+    if (!pool.length) return { r: 'safe' };
+    const [c, k] = pick(pool), list = listOf(c);
+    list.splice(list.lastIndexOf(k), 1);
+    return { r: 'lose', c, k, n: countOf(list, k) };
+  }
+  if (r < O[0]) return s === 0 ? gain('wmod', WMODS) : gain('aug', AUGMENTS);
+  if (r < O[0] + O[1]) return gain('pow', POWERS);
+  return { r: 'none' };
+}
 // how many of augment k this Goober has (they stack)
 export const augCount = (b, k) => { let n = 0; if (b) for (const a of b.augs) if (a === k) n++; return n; };
 // a list like ['rapid', 'rapid', 'lucky'] as [['rapid', 2], ['lucky', 1]] (oldest first)

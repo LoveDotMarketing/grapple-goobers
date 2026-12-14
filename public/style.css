@@ -205,4 +205,5 @@ table.sc tr.win td:first-child::after { content: " 👑"; }
 #healTag { font-style: normal; font-weight: 900; font-size: 22px; color: #5be04a; text-shadow: 0 2px 0 var(--ink); opacity: 0; } #healTag.on { animation: healUp 1.1s ease-out; }
 @keyframes healUp { 0% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-26px); } }
 #health.heal .bar { animation: healGlow .6s ease-out; } @keyframes healGlow { 0% { box-shadow: 0 0 0 4px #5be04a; } 100% { box-shadow: 0 0 0 0 transparent; } }
+#useHint { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); padding: 8px 16px; border-radius: 12px; background: rgba(43, 27, 75, 0.8); color: #ffd23f; font-weight: 900; font-size: 18px; white-space: nowrap; pointer-events: none; }
 #buffs { position: absolute; left: 18px; bottom: 102px; font-weight: 900; font-size: 18px; color: #fff; text-shadow: 0 2px 0 var(--ink); }
