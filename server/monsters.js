@@ -158,7 +158,13 @@ function laserStep(G, m, dt, now, live, api, P) {
       const d = see(e);
       if (d && d < bd) { bd = d; best = e; }
     }
-    if (best) { m.tgt = best; m.laser = 1; m.laserAt = now; m.acc = 0; }
+    // a giant who sees nobody burns its way through whatever someone close is hiding behind
+    if (!best && !m.mini) for (const e of G.ents.values()) {
+      if (!e.alive || now < e.safeUntil) continue;
+      const d = Math.hypot(e.x - ex, e.y + 1 - ey, e.z - ez);
+      if (d < 35 && d < bd) { bd = d; best = e; }
+    }
+    if (best) { m.tgt = best; m.laser = 1; m.laserAt = now; m.acc = 0; m.burnAt = 0; }
     return;
   }
   const e = m.tgt;
@@ -170,34 +176,87 @@ function laserStep(G, m, dt, now, live, api, P) {
     if (see(e)) {
       m.acc += P.dps * skillOf(G).dmg * (m.dmgK || 1) * dt;
       if (m.acc >= 4) { api.damage(e, m.id, m.acc, -1); m.acc = 0; if (m.aff && e.alive) touch(G, m, e, now, api); }
+    } else if (!m.mini && api.carve && now >= (m.burnAt || 0)) { // something is in the way: the beam melts a hole in it
+      m.burnAt = now + 260;
+      const dx = e.x - ex, dy = e.y + 1 - ey, dz = e.z - ez, d = Math.hypot(dx, dy, dz), h = W.raycast(ex, ey, ez, dx / d, dy / d, dz / d, d);
+      if (h && h.s >= 0) { const x = h.x - h.nx * 0.5, y = h.y - h.ny * 0.5, z = h.z - h.nz * 0.5; api.carve({ x0: x - 0.75, y0: y - 0.75, z0: z - 0.75, x1: x + 0.75, y1: y + 0.75, z1: z + 0.75 }); }
     }
     if (now - m.laserAt >= P.fire) { m.laser = 0; m.tgt = null; m.nextLaser = now + P.cool; }
   }
 }
 
-// the giant walks from street corner to street corner, always towards the nearest player
-function bossMove(G, m, dt, now) {
-  if (m.laser) return; // it plants its feet to use the laser
-  const N = SIZES[G.map.size] || 3;
-  if (!m.next) {
-    if (now < m.thinkAt) return;
-    m.thinkAt = now + 700;
-    const tgt = nearestEnt(G, m.x, m.z);
-    if (!tgt) return;
-    let best = null, bd = Math.hypot(tgt.x - m.x, tgt.z - m.z) - 4;
-    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const i = m.ni + di, j = m.nj + dj;
-      if (i < 0 || j < 0 || i > N || j > N) continue;
-      const d = Math.hypot(tgt.x - roadC(G, i), tgt.z - roadC(G, j));
-      if (d < bd) { bd = d; best = [i, j]; }
-    }
-    if (!best) { m.wantYaw = Math.atan2(-(tgt.x - m.x), -(tgt.z - m.z)); return; }
-    m.next = best;
+// Giants (boss). They no longer keep to the streets: a giant walks straight at its target and smashes through
+// whatever is in the way. Up close it STOMPS (a shockwave that blows a crater, also over someone hiding underground),
+// from a distance it rips a chunk out of a building and THROWS it, and across the map it CHARGES. Every attack is
+// announced first (gact) so there is time to get out of the way.
+const STOMP = { range: 9, wind: 900, cd: 6500, radius: 9, dmg: 55 };
+const THROW = { min: 13, max: 55, wind: 650, cd: 6500 };
+const CHARGE = { min: 24, wind: 1100, dur: 2200, cd: 14000, mul: 3.2 };
+function bossMove(G, m, dt, now, api) {
+  const W = G.world, sk = skillOf(G);
+  if (m.laser === 2 && !m.act) return; // plants its feet to use the laser
+  const tgt = nearestEnt(G, m.x, m.z);
+  if (m.act) return bossAct(G, m, dt, now, api, tgt);
+  if (!tgt) return;
+  const dx = tgt.x - m.x, dz = tgt.z - m.z, d = Math.hypot(dx, dz), below = tgt.y < m.y - 3;
+  m.wantYaw = Math.atan2(-dx, -dz);
+  const begin = (k, ms, extra = {}) => { Object.assign(m, { act: k, actAt: now + ms, actEnd: 0, ...extra }); m.laser = 0; m.tgt = null; api.cast({ t: 'gact', id: m.id, k, ms, x: r2(extra.ax ?? m.x), z: r2(extra.az ?? m.z) }); };
+  if (now >= (m.stompCd || 0) && (d < STOMP.range || (below && d < 14))) { // close, or hiding underground: STOMP right over them
+    const k = Math.min(1, (d < STOMP.range ? Math.max(0, d - m.r) : d) / Math.max(1, d));
+    begin('stomp', STOMP.wind / Math.sqrt(sk.spd), { ax: m.x + dx * k, az: m.z + dz * k }); m.stompCd = now + STOMP.cd; return;
   }
-  const tx = roadC(G, m.next[0]), tz = roadC(G, m.next[1]), dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz), step = m.spd * (m.slowK || 1) * dt;
-  if (d <= step) { m.x = tx; m.z = tz; m.ni = m.next[0]; m.nj = m.next[1]; m.next = null; }
-  else { m.x += dx / d * step; m.z += dz / d * step; m.wantYaw = Math.atan2(-dx, -dz); }
-  m.y = G.nav.floorAt(m.x, m.y + 1, m.z);
+  if (d > CHARGE.min && d < 80 && now >= (m.chargeCd || 0) && Math.random() < 0.3 * dt) { begin('charge', CHARGE.wind, { cdx: dx / d, cdz: dz / d, hitIds: [] }); m.chargeCd = now + CHARGE.cd; return; }
+  if (d > THROW.min && d < THROW.max && now >= (m.throwCd || 0)) { begin('throw', THROW.wind, { tid: tgt.id }); m.throwCd = now + THROW.cd * (0.8 + Math.random() * 0.4); return; }
+  if (m.laser) return;
+  if (d < m.r + 1.5) return; // close enough
+  step(G, m, dx / d, dz / d, m.spd * 1.25 * (m.slowK || 1) * dt, now, api);
+}
+// walk forward by `len`, smashing what is in front, and stand on the floor (big holes are stepped down into)
+function step(G, m, fx, fz, len, now, api) {
+  const lim = G.world.half - m.r - 0.5;
+  m.x = Math.max(-lim, Math.min(lim, m.x + fx * len)); m.z = Math.max(-lim, Math.min(lim, m.z + fz * len));
+  if (api.carve && now >= (m.smashAt || 0)) { // everything at body height in front of it goes
+    m.smashAt = now + 280;
+    const cx = m.x + fx * (m.r * 0.7 + 1.2), cz = m.z + fz * (m.r * 0.7 + 1.2), w = m.r * 1.05;
+    api.carve({ x0: cx - w, y0: m.y + 0.45, z0: cz - w, x1: cx + w, y1: m.y + m.h * 0.95, z1: cz + w });
+  }
+  const W = G.world, k = m.r * 0.6;
+  let f = -1e9;
+  for (const [ox, oz] of [[0, 0], [k, 0], [-k, 0], [0, k], [0, -k]]) f = Math.max(f, W.floorAt(m.x + ox, m.y + 1.2, m.z + oz));
+  m.y = f;
+}
+function bossAct(G, m, dt, now, api, tgt) {
+  const sk = skillOf(G);
+  if (m.act === 'stomp') {
+    if (now < m.actAt) return;
+    api.explode({ id: 0, by: m.id, w: 3, x: m.ax, y: G.world.floorAt(m.ax, m.y + 2, m.az) + 0.5, z: m.az, dmg: STOMP.dmg * sk.dmg * (m.dmgK || 1), radius: STOMP.radius, crater: 2.8 });
+    m.act = null; return;
+  }
+  if (m.act === 'throw') {
+    if (now < m.actAt) return;
+    m.act = null;
+    const t = G.ents.get(m.tid) || tgt; if (!t || !t.alive) return;
+    // rip a chunk out of whatever is beside it (or the street at its feet)
+    const fx = Math.sin(-m.yaw), fz = Math.cos(-m.yaw), hx = m.x - Math.sin(m.yaw) * (m.r + 1.4), hz = m.z - Math.cos(m.yaw) * (m.r + 1.4);
+    if (!api.carve({ x0: hx - 1.2, y0: m.y + 0.6, z0: hz - 1.2, x1: hx + 1.2, y1: m.y + 3, z1: hz + 1.2 })) api.carve({ x0: hx - 1, y0: m.y - 1.4, z0: hz - 1, x1: hx + 1, y1: m.y + 0.6, z1: hz + 1 });
+    // aim where they are heading (it watches how they move), lob it
+    const lead = 0.9, tx = t.x + (t.hvx || 0) * lead, tz = t.z + (t.hvz || 0) * lead;
+    if (api.throwRock) api.throwRock(m, hx, m.y + m.h * 0.75, hz, tx, t.y + 0.5, tz);
+    return;
+  }
+  if (m.act === 'charge') {
+    if (now < m.actAt) return;
+    if (!m.actEnd) m.actEnd = now + CHARGE.dur;
+    m.wantYaw = Math.atan2(-m.cdx, -m.cdz);
+    step(G, m, m.cdx, m.cdz, m.spd * CHARGE.mul * dt, now, api);
+    for (const e of G.ents.values()) { // anyone in the way gets flattened
+      if (!e.alive || m.hitIds.includes(e.id) || Math.hypot(e.x - m.x, e.z - m.z) > m.r + 1.2 || e.y > m.y + m.h) continue;
+      m.hitIds.push(e.id);
+      api.explode({ id: 0, by: m.id, w: 3, x: e.x, y: e.y + 0.6, z: e.z, dmg: 45 * sk.dmg * (m.dmgK || 1), radius: 3, crater: 1.2 });
+    }
+    const lim = G.world.half - m.r - 1;
+    if (now >= m.actEnd || Math.abs(m.x) >= lim || Math.abs(m.z) >= lim) m.act = null;
+  }
 }
 
 function miniMove(G, m, dt, now) {
@@ -218,13 +277,14 @@ function miniMove(G, m, dt, now) {
 
 export function updateMobs(G, dt, now, live, api) {
   for (const m of G.mobs) {
+    if (m.horde !== undefined) continue; // gremlins (the final round has both) are moved by the horde code
     if (!m.alive) {
       if (m.mini && now >= m.respawnAt) placeMini(G, m);
       continue;
     }
     if (m.mini) { if (live) miniMove(G, m, dt, now); laserStep(G, m, dt, now, live, api, MINI_LASER); }
     else {
-      if (live) bossMove(G, m, dt, now); laserStep(G, m, dt, now, live, api, BOSS_LASER);
+      if (live) bossMove(G, m, dt, now, api); if (!m.act) laserStep(G, m, dt, now, live, api, BOSS_LASER);
       if ((m.aff & A.regen) && m.hp < m.maxHp && now - (m.hurtAt || 0) > 4000) { m.regenAcc += m.maxHp * 0.012 * dt; if (m.regenAcc >= 1) { const n = Math.floor(m.regenAcc); m.regenAcc -= n; m.hp = Math.min(m.maxHp, m.hp + n); } }
       if ((m.aff & A.shocking) && live && now >= m.shockAt) { m.shockAt = now + 500; for (const e of G.ents.values()) if (e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.z - m.z) < m.r + 5 && e.y - m.y < m.h + 2) api.damage(e, m.id, 5 * skillOf(G).dmg, -7); }
     }
@@ -234,4 +294,4 @@ export function updateMobs(G, dt, now, live, api) {
 
 const r2 = v => Math.round(v * 100) / 100;
 // one line per living monster for the 20-times-a-second update sent to players
-export const mobSnap = G => G.mobs.filter(m => m.alive).map(m => [m.id, m.kind, m.mini ? 1 : 0, r2(m.x), r2(m.y), r2(m.z), r2(m.yaw), m.hp, m.maxHp, m.laser, m.tgt ? m.tgt.id : 0, m.aff || 0]);
+export const mobSnap = G => G.mobs.filter(m => m.alive && m.horde === undefined).map(m => [m.id, m.kind, m.mini ? 1 : 0, r2(m.x), r2(m.y), r2(m.z), r2(m.yaw), m.hp, m.maxHp, m.laser, m.tgt ? m.tgt.id : 0, m.aff || 0]);

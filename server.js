@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { generateMap } from './shared/mapgen.js';
 import { World, stepProjectile, rayBox, PR, PH, EYE, DUCK_H, F_DECO, F_GONE, F_SAFE } from './shared/physics.js';
-import { initDestruct, carve, crater, chip, flushDestruct } from './server/destruct.js';
+import { initDestruct, carve, crater, chip, flushDestruct, navTick } from './server/destruct.js';
 import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
 import { NavGrid, initBot, updateBot, botHurt, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
@@ -342,7 +342,7 @@ function nextRound() {
   }
   G.mapJson = JSON.stringify(map); // the map as it was before anything got broken (this is what "save this map" keeps)
   G.map = map; G.world = new World(map); G.nav = new NavGrid(G.world);
-  G.gone = []; G.navArea = null; G.navAt = 0;
+  G.gone = []; G.navTiles = new Set();
   if (s.guns === 'roulette' && !G.rogue) { let g; do { g = rand(GUN_COUNT); } while (g === G.roundGun); G.roundGun = g; } else G.roundGun = -1;
   // every 3rd round is a monster round; the round after one gets a twist that depends on how it went
   G.mode = s.monsters && G.round % BOSS_EVERY === 0 ? 'boss' : 'pvp';
@@ -377,6 +377,8 @@ function nextRound() {
     }
   }
   else if (G.mode === 'horde') startHorde(G, now); // picks up at the wave the last horde round got to
+  G.horde = G.mode === 'horde' ? G.horde : null;
+  if (G.ffa) startHorde(G, now); // the rogue-like final: the giants AND the horde (smaller waves)
   else if (G.fx === 'minis') spawnMinis(G);
   cast(roster());
   if (G.rogue) { // anyone who did not choose a class in time gets a random one
@@ -530,8 +532,8 @@ function explode(p) {
   const W0 = WEAPONS[p.w], lucky = p.crit && Math.random() < p.crit ? 2 : 1;
   const W = { radius: p.radius || W0.radius, dmg: (p.dmg || W0.dmg) * lucky };
   cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: r2(W.radius), lucky: lucky > 1 ? 1 : undefined });
-  // blow a crater in whatever is there (the bigger the blast, the bigger the hole)
-  blastHole(p.x, p.y, p.z, W.radius, p.by, p.crater);
+  // blow a crater in whatever is there (the bigger the blast, the bigger the hole); Bonk Wave only clears walls around you
+  blastHole(p.x, p.y, p.z, W.radius, p.by, p.crater, p.ring);
   const owner = G.ents.get(p.by); // a bot's rockets and grenades hit as softly as its difficulty says
   const botMul = owner && owner.bot ? (SKILLS[G.settings.skill] || SKILLS.normal).dmg : 1;
   for (const e of [...G.ents.values()]) {
@@ -543,8 +545,9 @@ function explode(p) {
     if (e.bot) { const inv = 1 / (d || 1); e.vx += dx * inv * k * 14; e.vy += dy * inv * k * 14 + k * 5; e.vz += dz * inv * k * 14; e.onGround = false; }
     damage(e, p.by, Math.max(8, W.dmg * Math.pow(k, 0.8)) * (e.id === p.by ? 0.35 : botMul), p.w);
   }
+  const fromMob = !G.ents.has(p.by) && G.mobs.some(o => o.id === p.by); // a giant's stomp, boulder or charge
   for (const m of G.mobs) { // monsters are big, so measure to the nearest point of their body
-    if (!m.alive) continue;
+    if (!m.alive || m.id === p.by || (fromMob && m.horde === undefined && !m.mini)) continue; // giants never hurt themselves or each other
     const cx = Math.max(m.x - m.r, Math.min(m.x + m.r, p.x)), cy = Math.max(m.y, Math.min(m.y + m.h, p.y)), cz = Math.max(m.z - m.r, Math.min(m.z + m.r, p.z));
     const d = Math.hypot(cx - p.x, cy - p.y, cz - p.z);
     if (d < W.radius) hurtMob(G, m, p.by, Math.max(8, W.dmg * Math.pow(1 - d / W.radius, 0.8)) * botMul * (p.hunter || 1), p.w, mobApi);
@@ -622,13 +625,30 @@ function chipShots(e, W, o, ends) {
   for (const p of ends) {
     const dx = p[0] - o[0], dy = p[1] - o[1], dz = p[2] - o[2], d = Math.hypot(dx, dy, dz);
     if (!(d > 0.2) || d > (W.range || 120) + 2) continue;
-    chip(G, p[0] + dx / d * 0.08, p[1] + dy / d * 0.08, p[2] + dz / d * 0.08, k);
+    if (chip(G, p[0] + dx / d * 0.08, p[1] + dy / d * 0.08, p[2] + dz / d * 0.08, k)) rubbleRain(e, p[0], p[1], p[2], 1);
   }
 }
 // a blast at (x, y, z) of radius r blows a hole; by = who set it off (their Demolisher augments make it bigger)
-function blastHole(x, y, z, r, by, size) {
+function blastHole(x, y, z, r, by, size, ring) { mapHole(x, y, z, size || holeSize(r), ring, by); }
+// a hole of half-width r at (x, y, z) made by Goober `by` (their Demolisher augments make it bigger). ring = clear the walls around
+// a point but leave the floor under it (for blasts centred on the Goober who made them)
+function mapHole(x, y, z, r, ring, by) {
   const o = G.ents.get(by), demo = 1 + 0.4 * augCount(o && o.rg, 'demo');
-  crater(G, x, y, z, size || holeSize(r, demo));
+  r *= demo;
+  const n = ring ? carve(G, { x0: x - r * 1.4, y0: y - 0.65, z0: z - r * 1.4, x1: x + r * 1.4, y1: y + 1.8, z1: z + r * 1.4 }) : crater(G, x, y, z, r);
+  if (n && o) rubbleRain(o, x, y, z, Math.min(3, n));
+}
+// Rubble Rain (power): chunks of whatever just broke fly out and hit enemies nearby. pieces = how many bits broke (up to 3)
+function rubbleRain(e, x, y, z, pieces) {
+  const n = e && e.rg ? Powers.lvl(e, 'rubble') : 0;
+  if (!n || !e.alive) return;
+  const now = Date.now();
+  if (now - (e.rubbleAt || 0) < 150) return; // not more than a few times a second
+  e.rubbleAt = now;
+  const R = 4 + (n - 1), dmg = (16 + 10 * (n - 1)) * bodyStats(e.rg).dmg * (0.7 + 0.15 * pieces);
+  cast({ t: 'pboom', x: r2(x), y: r2(y), z: r2(z), r: R, c: 6 });
+  for (const t of [...G.ents.values()]) if (t !== e && t.alive && (G.mode === 'pvp' || G.ffa) && Math.hypot(t.x - x, t.y + 0.9 - y, t.z - z) < R) damage(t, e.id, dmg, -9);
+  for (const m of G.mobs) if (m.alive && Math.hypot(m.x - x, m.y + m.h * 0.5 - y, m.z - z) < R + m.r) hurtMob(G, m, e.id, dmg, -9, mobApi);
 }
 // Falling rubble lands: anything underneath gets squashed
 const destructApi = {
@@ -646,6 +666,16 @@ const destructApi = {
 // what the monster code may call back into
 const mobApi = {
   cast, damage, scores,
+  hole: (x, y, z, r, ring, by) => mapHole(x, y, z, r, ring, by), // break the map (power blasts, lightning, giants, gremlins)
+  // a giant throws a chunk of building from (x, y, z) to land at (tx, ty, tz): it bursts on whatever it touches
+  throwRock(m, x, y, z, tx, ty, tz) {
+    const W3 = WEAPONS[3], g = W3.grav, dx = tx - x, dz = tz - z, d = Math.hypot(dx, dz), T = Math.min(1.9, Math.max(0.8, d / 24));
+    const vx = dx / T, vz = dz / T, vy = (ty - y) / T + 0.5 * g * T - 3, sp = Math.hypot(vx, vy, vz); // (spawnProj adds 3 upwards for lobbed guns)
+    const sk = SKILLS[G.settings.skill] || SKILLS.normal;
+    spawnProj(m, 3, [x, y, z], [vx / sp, vy / sp, vz / sp], { ...W3, speed: sp, dmg: 70 * sk.dmg * (m.dmgK || 1), radius: 5, fuse: 6, crit: 0, leech: 0, gm: ['g_impact'], look: 'boulder' });
+  },
+  chip: (x, y, z, dmg) => chip(G, x, y, z, dmg),
+  carve: c => carve(G, c),
   explode: p => explode(p),
   heal: (e, amt) => heal(e, amt),
   // rogue-like: a gun hit on a monster goes through the attacker's powers first (returns the damage to do)
@@ -817,7 +847,15 @@ function useAbility(e, s, d, now) {
   if (k === 'snack') heal(e, 40 * P);
   else if (k === 'bubble') e.safeUntil = Math.max(e.safeUntil, now + 2000 * P);
   else if (k === 'frenzy') e.frenzyUntil = now + 5000 * P;
-  else if (k === 'wave') explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 70 * P, radius: 6, noSelf: true });
+  else if (k === 'wave') explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 70 * P, radius: 6, noSelf: true, ring: true });
+  else if (k === 'dash') { // smash a way through whatever is in front, at body height (never the floor)
+    const l = Math.hypot(d[0], d[2]) || 1, dx = d[0] / l, dz = d[2] / l, len = 7 * Math.sqrt(P);
+    for (let s = 0.4; s < len; s += 1.2) { const x = e.x + dx * s, z = e.z + dz * s; carve(G, { x0: x - 0.85, y0: e.y + 0.25, z0: z - 0.85, x1: x + 0.85, y1: e.y + 2.3, z1: z + 0.85 }); }
+  } else if (k === 'dig') { // a shaft straight down
+    const r = 1.1 * Math.sqrt(P), depth = 9 * P;
+    const n = carve(G, { x0: e.x - r, y0: e.y - depth, z0: e.z - r, x1: e.x + r, y1: e.y + 0.3, z1: e.z + r });
+    if (n) rubbleRain(e, e.x, e.y, e.z, Math.min(3, n));
+  }
   else if (k === 'bomb') spawnProj(e, 3, [e.x + d[0] * 0.6, e.y + EYE + d[1] * 0.6 - 0.1, e.z + d[2] * 0.6], d, { ...WEAPONS[3], dmg: 150 * P, radius: 8, speed: 21, fuse: 1.6, crit: 0, leech: 0 }); // a lob, not a cannon
   cast({ t: 'abil', id: e.id, k, ms: k === 'frenzy' ? 5000 * P : k === 'bubble' ? 2000 * P : 0 });
   Powers.onAbility(G, mobApi, e, now);
@@ -909,12 +947,19 @@ function tickRoom(now, dt) {
       }
     }
     flushDestruct(G, now, destructApi); // send what got broken this tick, land what has been falling
-    if (G.navArea && now - G.navAt > 300) { const A = G.navArea; G.navArea = null; G.nav.update(A.x0, A.z0, A.x1, A.z1); } // bots and gremlins learn about new holes (only where something changed)
+    navTick(G); // bots and gremlins learn about new holes (only where something changed, a few tiles a tick)
     Powers.tick(G, mobApi, dt, now); // every round: fire and frost can also come from elite gremlins and giants in classic rounds
     if (G.rogue && live) letterTick(now); // also runs fire and frost from elite gremlins in classic horde rounds
     if (G.rogue && G.scoreDirty && now - (G.scoreAt || 0) > 1000) { G.scoreDirty = false; G.scoreAt = now; cast(scores()); }
-    if (G.mode === 'horde') updateHorde(G, dt, now, live, mobApi);
-    else if (G.mobs.length) updateMobs(G, dt, now, live, mobApi);
+    for (const e of G.ents.values()) { // how fast everyone is moving (gremlins and giants aim where you are going)
+      if (!e.alive || !(dt > 0)) { e.hpx = e.x; e.hpz = e.z; continue; }
+      const k = Math.min(1, dt * 5);
+      e.hvx = (e.hvx || 0) + (((e.x - (e.hpx ?? e.x)) / dt) - (e.hvx || 0)) * k; e.hvz = (e.hvz || 0) + (((e.z - (e.hpz ?? e.z)) / dt) - (e.hvz || 0)) * k;
+      if (Math.abs(e.hvx) > 40 || Math.abs(e.hvz) > 40) e.hvx = e.hvz = 0; // a teleport (respawn, Blink), not speed
+      e.hpx = e.x; e.hpz = e.z;
+    }
+    if (G.horde && (G.mode === 'horde' || G.ffa)) updateHorde(G, dt, now, live, mobApi); // the rogue-like final has the horde too
+    if (G.mode !== 'horde' && G.mobs.length) updateMobs(G, dt, now, live, mobApi);
     if (G.mode === 'boss' && now - (G.scoreAt || 0) > 2000) { G.scoreAt = now; cast(scores()); } // keep the monster-damage scoreboard fresh
     stepProjs(dt);
     doPickups(now);
@@ -931,6 +976,9 @@ function tickRoom(now, dt) {
       if (G.mode === 'horde') { // gremlins move slowly enough to send them every other update
         G.horde.snap ^= 1;
         cast(G.horde.snap ? { t: 's', p, ...hordeSnap(G) } : { t: 's', p });
+      } else if (G.ffa && G.horde) { // the final: giants every update, gremlins every other one
+        G.horde.snap ^= 1;
+        cast(G.horde.snap ? { t: 's', p, m: mobSnap(G), ...hordeSnap(G) } : { t: 's', p, m: mobSnap(G) });
       } else cast(G.mobs.length ? { t: 's', p, m: mobSnap(G) } : { t: 's', p });
     }
     if (now >= G.endsAt) endRound();

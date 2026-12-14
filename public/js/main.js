@@ -276,7 +276,7 @@ function syncMobs(list) {
     }
     o.laser = a[9]; o.tgt = a[10];
   }
-  for (const o of [...S.mobs.values()]) if (!seen.has(o.id)) removeMob(o);
+  for (const o of [...S.mobs.values()]) if (!o.horde && !seen.has(o.id)) removeMob(o); // (gremlins are kept up to date by syncHorde)
 }
 // Horde gremlins live in S.mobs too (so shots hit them like any monster), but they are light: no model of their own.
 function syncHorde(list, hw) {
@@ -300,7 +300,7 @@ function syncHorde(list, hw) {
   if (hw) S.hw = hw;
 }
 function updateHorde(dt, t) {
-  if (S.phase !== 'playing' || S.mode !== 'horde') { hordeView.clear(); if (S.spits.size) clearSpits(); return; }
+  if (S.phase !== 'playing' || (S.mode !== 'horde' && !S.ffa)) { hordeView.clear(); if (S.spits.size) clearSpits(); return; }
   const k = Math.min(1, dt * 9), list = [];
   for (const o of S.mobs.values()) {
     if (!o.horde) continue;
@@ -507,7 +507,7 @@ function startRound(m) {
     sfx.roar();
   } else if (boss) {
     $('bossName').textContent = `${B.icon} ${B.name}`; $('bossFill').style.width = '100%';
-    if (S.ffa) UI.announce('FINAL ROUND!', `Free-for-all! Bonk Goobers AND ${S.giants > 1 ? 'the ' + S.giants + ' giants' : B.name} for score. Most score wins it all.`, 6000);
+    if (S.ffa) UI.announce('FINAL ROUND!', `Free-for-all! Bonk Goobers, ${S.giants > 1 ? 'the ' + S.giants + ' giants' : B.name} AND the gremlin horde for score. Most score wins it all.`, 6000);
     else UI.announce('MONSTER ROUND!', `Team up and bonk ${B.name} before time runs out!`, 5000);
     sfx.roar();
   } else {
@@ -585,7 +585,8 @@ const H = {
       if (r.cur !== a[7]) setRemoteGun(r, a[7]);
       r.grap = (a[8] & 2) ? [a[9], a[10], a[11]] : null;
     }
-    if (S.mode === 'horde') { if (m.h) syncHorde(m.h, m.hw); } else syncMobs(m.m || []);
+    if (m.h) syncHorde(m.h, m.hw); // the horde (horde rounds, and the rogue-like final)
+    if (S.mode !== 'horde') syncMobs(m.m || []);
   },
   dmg(m) {
     if (m.to === S.id) {
@@ -598,7 +599,7 @@ const H = {
   },
   mdead(m) { // a monster got bonked
     const o = S.mobs.get(m.id), name = S.mobNames.get(m.id) || 'a monster';
-    if (S.mode === 'horde') { // gremlins pop quietly: no line in the feed for every one of a crowd
+    if (S.mode === 'horde' || (o && o.horde)) { // gremlins pop quietly: no line in the feed for every one of a crowd (also in the final round)
       if (o) {
         const T = HORDE[o.type] || HORDE[0];
         fx.burst(o.x, o.y + o.h * 0.5, o.z, o.big === 2 ? 120 : o.type ? 40 : 14, [T.color, T.dark, 0xffffff, 0xffe066, o.tint || 0xffffff], o.big === 2 ? 16 : o.type ? 9 : 6, o.big === 2 ? 1.8 : 0.9, o.big === 2 ? 0.2 : 0.13);
@@ -661,7 +662,8 @@ const H = {
     }
     sfx.zap(volAt(m.p[0][0], m.p[0][1], m.p[0][2]));
   },
-  pboom(m) { // a power went bang. c: 1 fireworks, 2 lucky seven, 3 show-off nova, 4 meteor landing
+  pboom(m) { // a power went bang. c: 1 fireworks, 2 lucky seven, 3 show-off nova, 4 meteor landing, 5 golden gun, 6 rubble rain
+    if (m.c === 6) { fx.burst(m.x, m.y, m.z, 26, [0x8a8070, 0xb0a090, 0x5b5566, 0xd8d0c0], 11, 0.9, 0.22, 16); sfx.crumble(Math.max(0.05, volAt(m.x, m.y, m.z) * 0.8)); return; }
     if (m.c === 5) { fx.boom(m.x, m.y, m.z, m.r, 0xffd23f); for (let i = 0; i < 3; i++) fx.burst(m.x, m.y + i * 0.5, m.z, 40, [0xffd23f, 0xfff3a8, 0xffffff], 11, 1.2, 0.15, 5); sfx.crit(volAt(m.x, m.y, m.z)); sfx.bonk(volAt(m.x, m.y, m.z)); return; } // Golden Gun: a fountain of gold
     const cols = m.c === 1 ? CONFETTI : m.c === 2 ? [0xffd23f, 0xffffff, 0xff5fa2] : m.c === 3 ? [0xc65bff, 0x9bf6ff, 0xffffff] : [0xff8a1f, 0xffd23f, 0x8d6e63];
     const v = volAt(m.x, m.y, m.z);
@@ -729,6 +731,17 @@ const H = {
     }
     if (loud > 0.05) sfx.crumble(loud);
   },
+  gact(m) { // a giant or a big gremlin is winding up an attack: warn everyone
+    const o = S.mobs.get(m.id), v = volAt(m.x, o ? o.y : 0, m.z);
+    if (m.k === 'stomp') { // a ring of warning sparks where the stomp will land
+      sfx.charge(v);
+      const y = S.world ? S.world.floorAt(m.x, (o ? o.y : 0) + 2, m.z) + 0.2 : 0;
+      for (let i = 0; i < 28; i++) { const a = i / 28 * Math.PI * 2; fx.spark(m.x + Math.cos(a) * 8, y, m.z + Math.sin(a) * 8, 0, 4, 0, 0.9, 0.18, 0, 0xff3b3b); }
+      if (me.alive && Math.hypot(me.x - m.x, me.z - m.z) < 10) UI.announce('', '⚠️ STOMP incoming! Get out of the red ring!', 1100);
+    } else if (m.k === 'throw') { sfx.crumble(v); if (o) UI.addFeed(`🪨 <b>${esc(o.name)}</b> rips up a chunk of the city…`); }
+    else if (m.k === 'charge') { sfx.roar(); if (o) UI.addFeed(`💢 <b>${esc(o.name)}</b> is CHARGING!`); if (me.alive) UI.announce('', '💢 A giant is charging! Get out of its way!', 1400); }
+    else if (m.k === 'bcharge') { sfx.stomp(v * 0.6); fx.burst(m.x, (o ? o.y : 0) + 0.3, m.z, 14, [0x8a8070, 0xb0a090], 4, 0.6, 0.2); }
+  },
   bust(m) { // an explosion smashed some bits of the map
     if (!S.world || !S.map) return;
     let n = 0, x = 0, y = 0, z = 0;
@@ -743,7 +756,7 @@ const H = {
     if (n) sfx.crumble(Math.max(0.1, volAt(x, y, z)));
   },
   kill(m) {
-    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : m.w === -3 ? '💦' : m.w === -4 ? '🧨' : m.w === -6 ? '✨' : m.w === -7 ? '👹' : '⚡'; // ⚡ laser eyes, 🦷 bite, 💦 spit, 🧨 boomer, ✨ a power, 👹 an elite gremlin's fire or shock
+    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : m.w === -3 ? '💦' : m.w === -4 ? '🧨' : m.w === -6 ? '✨' : m.w === -7 ? '👹' : m.w === -9 ? '🪨' : m.w === -10 ? '🧱' : '⚡'; // ⚡ laser eyes, 🦷 bite, 💦 spit, 🧨 boomer, ✨ a power, 👹 an elite gremlin's fire or shock
     UI.addFeed(m.w === -8 ? `${esc(nameOf(m.v))} got squashed by falling rubble 🧱` : m.k === m.v ? `${esc(nameOf(m.v))} bonked themselves 🤦` : `<b>${esc(nameOf(m.k))}</b> ${icon} ${esc(nameOf(m.v))}`);
     if (m.v === S.id) die(m.k, m.w);
     else {
@@ -774,6 +787,8 @@ const H = {
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.5, 10), new THREE.MeshLambertMaterial({ color: 0xf8f9fa })); body.rotation.x = Math.PI / 2;
       const nose = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.22, 10), new THREE.MeshLambertMaterial({ color: 0xff4d4d })); nose.rotation.x = Math.PI / 2; nose.position.z = 0.36;
       mesh.add(body, nose);
+    } else if (m.k === 'boulder') { // a chunk of building a giant threw
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.1, 1.2), new THREE.MeshLambertMaterial({ color: 0x8a8070 })); mesh.rotation.set(Math.random() * 3, Math.random() * 3, 0);
     } else if (m.k === 'bomblet') mesh = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), new THREE.MeshBasicMaterial({ color: 0xff8a1f })); // a Cluster Rocket bomblet: big, bright and trailing sparks
     else mesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), new THREE.MeshLambertMaterial({ color: 0xc65bff }));
     scene.add(mesh);
@@ -1043,11 +1058,11 @@ function useAbility(s) {
   if (now < me.abilAt[s]) { sfx.nope(); return; }
   const A = abilityFor(k, S.rg.b), d = aimDir(), P = A.power;
   me.abilAt[s] = now + A.cd * 1000; me.abilCd[s] = A.cd * 1000;
-  send({ t: 'abil', s, d: [d.x, d.y, d.z] });
+  let dx = S.wishX, dz = S.wishZ; // a dash goes the way you are moving (the server smashes a way through in that direction)
+  if (Math.hypot(dx, dz) < 0.1) { dx = d.x; dz = d.z; }
+  const l = Math.hypot(dx, dz) || 1;
+  send({ t: 'abil', s, d: k === 'dash' ? [dx / l, 0, dz / l] : [d.x, d.y, d.z] });
   if (k === 'dash') {
-    let dx = S.wishX, dz = S.wishZ;
-    if (Math.hypot(dx, dz) < 0.1) { dx = d.x; dz = d.z; }
-    const l = Math.hypot(dx, dz) || 1;
     me.vx = dx / l * 24 * P; me.vz = dz / l * 24 * P; me.vy = Math.max(me.vy, 3.5); me.onGround = false;
   } else if (k === 'leap') { me.vy = 19 * Math.sqrt(P); me.onGround = false; me.grapple = null; }
   else if (k === 'blink') {

@@ -6,7 +6,7 @@ import { hurtMob } from './monsters.js';
 
 const POW_W = -6;             // "gun number" used for damage done by a power (so it cannot trigger hit powers again)
 const r1 = v => Math.round(v * 10) / 10;
-const lvl = (e, k) => {       // how many copies of power k this Goober has (some classes come with one built in)
+export const lvl = (e, k) => {       // how many copies of power k this Goober has (some classes come with one built in)
   const b = e.rg; if (!b) return 0;
   return powCount(b, k) + (k === 'burn' ? lv(b, 'pyro', 0, 1, 2) : k === 'showoff' ? lv(b, 'wizard', 0, 1, 2) : k === 'soul' ? lv(b, 'reaper', 0, 1, 2) : 0);
 };
@@ -29,6 +29,8 @@ function pdmg(G, api, e, t, amt, now) {
 }
 function blast(G, api, e, x, y, z, R, dmg, now, c) {
   api.cast({ t: 'pboom', x: r1(x), y: r1(y), z: r1(z), r: r1(R), c });
+  // power blasts break the map too. One centred on its owner (Show-off, Phoenix) clears the walls around them but keeps their floor.
+  if (api.hole && c !== 5) api.hole(x, y, z, c === 2 ? 0.9 : Math.min(3.2, R * (c === 4 ? 0.34 : 0.3)), c === 3 && Math.hypot(e.x - x, e.z - z) < 0.3 && Math.abs(e.y + 0.9 - y) < 0.3, e.id);
   for (const t of foesNear(G, e, x, y, z, R)) {
     const d = Math.hypot(t.x - x, mid(t) - y, t.z - z);
     pdmg(G, api, e, t, Math.max(6, dmg * Math.pow(Math.max(0, 1 - d / (R + (t.r || 0))), 0.7)), now);
@@ -157,7 +159,7 @@ export function tick(G, api, dt, now) {
     if (e.rg.myth === 'storm' && now - (e.stormAt || 0) > 4000) { // Storm Caller (mythic): lightning from the sky on the three nearest enemies
       e.stormAt = now;
       const near = foesNear(G, e, e.x, e.y + 1, e.z, 25).sort((p, q) => Math.hypot(p.x - e.x, p.z - e.z) - Math.hypot(q.x - e.x, q.z - e.z)).slice(0, 3);
-      for (const o of near) { api.cast({ t: 'zap', p: [[r1(o.x), r1(o.y + 26), r1(o.z)], [r1(o.x), r1(mid(o)), r1(o.z)]] }); pdmg(G, api, e, o, 45 * bodyStats(e.rg).dmg, now); }
+      for (const o of near) { api.cast({ t: 'zap', p: [[r1(o.x), r1(o.y + 26), r1(o.z)], [r1(o.x), r1(mid(o)), r1(o.z)]] }); pdmg(G, api, e, o, 45 * bodyStats(e.rg).dmg, now); if (api.hole) api.hole(o.x, o.y, o.z, 0.8, false, e.id); } // and a scorched pit where it strikes
     }
     if (!e.rg.pows.length && !e.rg.cls) continue;
     if (e.bot) track(G, api, e, now);

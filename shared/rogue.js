@@ -68,14 +68,15 @@ export const MYTHICS = {
 // ---- abilities: two slots, Q and E ----
 // cd = seconds between uses. where = 'me' (the browser moves you) or 'server' (the server does it).
 export const ABILITIES = {
-  dash: { name: 'Zoom Dash', icon: '💨', cd: 5, where: 'me', desc: 'A burst of speed the way you are moving (or looking)' },
+  dash: { name: 'Zoom Dash', icon: '💨', cd: 5, where: 'me', desc: 'A burst of speed the way you are moving (or looking), smashing through walls in the way' },
   blink: { name: 'Blink', icon: '✨', cd: 9, where: 'me', desc: 'Teleport 12 m the way you are looking' },
   leap: { name: 'Mega Leap', icon: '🚀', cd: 6, where: 'me', desc: 'Launch yourself high into the air' },
   snack: { name: 'Snack Break', icon: '🍩', cd: 20, where: 'server', desc: 'Heal 40 health' },
   bubble: { name: 'Bubble', icon: '🫧', cd: 18, where: 'server', desc: 'Nothing can hurt you for 2 seconds' },
-  wave: { name: 'Bonk Wave', icon: '🌊', cd: 12, where: 'server', desc: 'A blast around you: up to 70 damage within 6 m (never hurts you)' },
+  wave: { name: 'Bonk Wave', icon: '🌊', cd: 12, where: 'server', desc: 'A blast around you: up to 70 damage within 6 m (never hurts you), and the walls around you are blown away' },
   frenzy: { name: 'Frenzy', icon: '😤', cd: 22, where: 'server', desc: '5 seconds of +40% damage and fire speed' },
   bomb: { name: 'Big Bomb', icon: '🧨', cd: 10, where: 'server', desc: 'Lob a bomb: up to 150 damage in a huge blast' },
+  dig: { name: 'Burrow', icon: '⛏️', cd: 12, where: 'server', desc: 'Blow a shaft straight down through the floor under you and drop into whatever is below' },
 };
 // ---- ability modifiers: go on ONE ability (three different ones per ability; the same one again stacks) ----
 export const AMODS = {
@@ -97,6 +98,7 @@ export const AUGMENTS = {
   gift: { name: 'Parting Gift', icon: '🎁', desc: 'You explode when you get bonked (bigger with every stack)' },
   ready: { name: 'Fidgety', icon: '🌀', desc: 'All abilities are ready 20% sooner' },
   hunter: { name: 'Gremlin Hunter', icon: '🏹', desc: '+40% damage to gremlins and giants' },
+  demo: { name: 'Demolisher', icon: '🏗️', desc: 'Your bullets wear the map down 50% faster and your blasts dig 40% bigger holes' },
 };
 // ---- powers: "WHEN this happens, DO that" ----
 // Powers are built to feed each other. They share a few ideas:
@@ -118,6 +120,7 @@ export const POWERS = {
   momentum: { name: 'Momentum', icon: '🏎️', tag: 'body', desc: 'Your guns do up to +50% damage the faster you are moving (full bonus at 22 m/s)', per: '+25% more' },
   berserk: { name: 'Last Laugh', icon: '😡', tag: 'body', desc: 'Your guns do up to +60% damage the lower your health is', per: '+30% more' },
   soul: { name: 'Soul Jar', icon: '🫙', tag: 'show', desc: 'Each bonk adds a charge (up to 8): +5% gun damage each. You glow more with every charge. Getting bonked empties the jar', per: '+4 charges' },
+  rubble: { name: 'Rubble Rain', icon: '🪨', tag: 'show', desc: 'Whenever you break a piece of the map, chunks fly out and hit enemies within 4 m for 16 damage', per: '+10 damage and +1 m' },
   hoard: { name: 'Dragon Hoard', icon: '🐉', tag: 'show', desc: 'Your guns do +1% damage for every 25 gold you are holding (up to +60%)', per: '+1% per 25 gold (and +30% cap)' },
 };
 // ---- classes: picked once, in the shop before round 3 ----

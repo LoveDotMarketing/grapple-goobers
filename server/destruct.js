@@ -39,7 +39,7 @@ export function initDestruct(G, spots) {
   }
   for (let s = 0; s < W.n; s++) if (!seen[s]) B[W.idx[s]].f |= F_ANCHOR;
 }
-const newOut = () => ({ rm: [], add: [], fall: [], fx: [] });
+const newOut = () => ({ rm: [], add: [], fall: [], fx: [], area: [] }); // area: where walking changed (for the path-finding grid)
 // stands on bedrock (or the flat ground of an old map), or is made to stay up
 const rooted = (G, b) => b.y0 <= G.world.bed + 0.02 || (b.f & (F_SAFE | F_ANCHOR));
 // the solid boxes touching slot s
@@ -79,6 +79,7 @@ export function carve(G, c, opt = {}) {
   }
   if (!n) return 0;
   const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2, cz = (c.z0 + c.z1) / 2;
+  D.out.area.push([c.x0, c.z0, c.x1, c.z1]);
   D.out.fx.push([r2(cx), r2(cy), r2(cz), r2(Math.min(4, Math.max(c.x1 - c.x0, c.y1 - c.y0) / 2)), opt.color || col || 0x888888]);
   if (!opt.noFall) settle(G, fresh, c);
   return n;
@@ -158,6 +159,7 @@ function collapse(G, comp) {
     if (idx.some(j => { const b = B[j]; return d.x1 >= b.x0 - TOUCH && d.x0 <= b.x1 + TOUCH && d.y1 >= b.y0 - TOUCH && d.y0 <= b.y1 + TOUCH && d.z1 >= b.z0 - TOUCH && d.z0 <= b.z1 + TOUCH; })) { d.f |= F_GONE; all.push(i); }
   }
   for (const i of all) D.out.rm.push(i);
+  D.out.area.push([x0, z0, x1, z1]);
   const ms = Math.round(Math.sqrt(2 * Math.max(0.05, drop) / FALL_G) * 1000);
   D.out.fall.push({ i: all, d: r2(drop), ms });
   D.later.push({ at: Date.now() + ms, x0, z0, x1, z1, yTop: y1 - drop, yBot: y0 - drop, vsum, big: big.map(i => B[i]) });
@@ -178,6 +180,18 @@ function addBox(G, b) {
   return i;
 }
 
+// Keep the path-finding grid up to date: a few changed tiles per tick (so a giant flattening a street never stalls the server)
+const NAV_TILE = 8;
+export function navTick(G, budget = 12) {
+  const T = G.navTiles;
+  if (!T || !T.size || !G.nav) return;
+  for (const k of T) {
+    T.delete(k);
+    const [tx, tz] = k.split(',').map(Number);
+    G.nav.update(tx * NAV_TILE, tz * NAV_TILE, (tx + 1) * NAV_TILE, (tz + 1) * NAV_TILE);
+    if (--budget <= 0) break;
+  }
+}
 // Once a tick: falling things that have landed squash what is under them and leave rubble; then tell everyone.
 // api: { cast, crush(x0, z0, x1, z1, yBot, yTop, dmg) }
 export function flushDestruct(G, now, api) {
@@ -193,9 +207,11 @@ export function flushDestruct(G, now, api) {
   if (!o.rm.length && !o.add.length && !o.fx.length) return;
   const B = G.map.boxes;
   const from = o.add.length ? o.add[0] : B.length;
-  // the walking grid needs to know where things changed
-  let A = G.navArea;
-  for (const i of o.rm.concat(o.add)) { const b = B[i]; if (!b) continue; if (!A) { A = G.navArea = { x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1 }; G.navAt = now; } else { A.x0 = Math.min(A.x0, b.x0); A.z0 = Math.min(A.z0, b.z0); A.x1 = Math.max(A.x1, b.x1); A.z1 = Math.max(A.z1, b.z1); } }
+  // the walking grid needs to know where things changed: in tiles of NAV_TILE metres, worked through a few per tick (see navTick)
+  const T = G.navTiles || (G.navTiles = new Set());
+  for (const [x0, z0, x1, z1] of o.area) {
+    for (let tx = Math.floor(x0 / NAV_TILE); tx <= Math.floor(x1 / NAV_TILE); tx++) for (let tz = Math.floor(z0 / NAV_TILE); tz <= Math.floor(z1 / NAV_TILE); tz++) T.add(tx + ',' + tz);
+  }
   api.cast({ t: 'carve', from, rm: o.rm, add: o.add.map(i => { const b = B[i]; return [b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, b.c, b.f]; }), fall: o.fall, fx: o.fx });
   D.out = newOut();
 }
@@ -216,7 +232,7 @@ function land(G, L, api) {
     if (W.hitBox(r.x0 + 0.05, r.y0 + 0.05, r.z0 + 0.05, r.x1 - 0.05, r.y1, r.z1 - 0.05) >= 0) continue; // something is already there
     if (api.occupied(r)) continue; // never drop rubble on top of somebody
     const rb = { x0: r2(r.x0), y0: r2(r.y0), z0: r2(r.z0), x1: r2(r.x1), y1: r2(r.y1), z1: r2(r.z1), c: shade(b.c, 0.78), f: F_RUBBLE };
-    addBox(G, rb); made++;
+    addBox(G, rb); made++; G.dest.out.area.push([rb.x0, rb.z0, rb.x1, rb.z1]);
   }
   G.dest.out.fx.push([r2((L.x0 + L.x1) / 2), r2(L.yBot + 0.5), r2((L.z0 + L.z1) / 2), r2(Math.min(8, Math.max(L.x1 - L.x0, L.z1 - L.z0) / 2)), 0xb0a090]);
 }

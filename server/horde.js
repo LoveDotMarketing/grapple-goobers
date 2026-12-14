@@ -13,8 +13,10 @@ const ELITE_CHANCE = 1 / 7, MINI_KINDS = [0, 1, 3, 5]; // which kinds can be a m
 const A = Object.fromEntries(GREM_AFFIX.map(a => [a.key, affixBit(a.key)]));
 const maxAlive = wave => Math.min(60, HORDE_MAX_ALIVE + 4 * Math.max(0, wave - 1));
 const PORTAL_MS = 1100; // how long a spawn portal is open before the gremlin steps out
-const FLOW_EVERY = 400, SPAWN_EVERY = 350, WAVE_GAP = 4000, BITE_EVERY = 900, FAR = 65535;
-const STEP = 0.95, DROP = 9, HOP_GRAV = 22, HOP_RANGE = 12, HOP_EVERY = 1700, FUSE = 700, SPIT_EVERY = 2300, SPIT_RANGE = 17, SPIT_HIT = 0.55;
+const FLOW_EVERY = 400, SPAWN_EVERY = 350, WAVE_GAP = 4000, BITE_EVERY = 800, FAR = 65535;
+// smarter gremlins: lunges, brute charges, digging (shared budget so they do not flatten the whole map)
+const LUNGE = { range: 4.5, ms: 350, cd: 2400, mul: 2.3 }, BRUTE = { range: 16, wind: 700, dur: 1000, cd: 6500, mul: 3.2 }, DIG = { per: 6, every: 650 };
+const STEP = 0.95, DROP = 9, HOP_GRAV = 22, HOP_RANGE = 12, HOP_EVERY = 1700, FUSE = 600, SPIT_EVERY = 2300, SPIT_RANGE = 20, SPIT_HIT = 0.55;
 
 const skillOf = G => SKILLS[G.settings.skill] || SKILLS.normal;
 const fighters = G => { let n = 0; for (const e of G.ents.values()) if (e.ws || e.bot) n++; return Math.max(1, n); };
@@ -26,7 +28,7 @@ export function startHorde(G, now) {
 }
 
 // how many gremlins a wave has: more each wave, and more when more Goobers are fighting
-const waveSize = (G, wave) => Math.min(120, Math.round((8 + wave * 4) * (0.6 + 0.4 * fighters(G))));
+const waveSize = (G, wave) => Math.min(120, Math.round((8 + wave * 4) * (0.6 + 0.4 * fighters(G)) * 1.2 * (G.ffa ? 0.55 : 1))); // the final round has giants too
 
 // which kind comes next: plain gremlins are the most common, the special kinds join in as the waves go on
 function pickType(wave) {
@@ -109,6 +111,7 @@ function spawnOne(G, type, now, big, at, small = false) {
     r: T.r * size, h: T.h * size, aimY: T.h * size * 0.55, spd: T.spd * (0.9 + Math.random() * 0.2) * (aff & A.swift ? 1.5 : 1) * (big === 2 ? 0.9 : 1) * (1 + Math.min(0.35, 0.015 * Math.max(0, H.wave - 1))), // a touch faster every wave
     hp, maxHp: hp, alive: true, safeUntil: 0, biteAt: now + 600,
     air: false, vx: 0, vy: 0, vz: 0, hopAt: now + 1000 + Math.random() * 1000, fuseAt: 0, spitAt: now + 1200 + Math.random() * 1200, losAt: 0, los: false, boomed: false,
+    flank: (Math.random() - 0.5) * 2.4, rush: 1, rushUntil: 0, lungeAt: 0, chargeAt: now + 2500, charge: null, digAt: 0, // (see walk)
     aff, big, dmgK: (aff & A.vicious ? 1.8 : 1) * (big === 2 ? 1.6 : 1), armor: aff & A.armored ? 0.5 : 1, split: false, hurtAt: 0, regenAcc: 0, small,
   };
   G.mobs.push(m);
@@ -130,6 +133,7 @@ function boom(G, m, api, byId) {
   const T = HORDE[m.horde], R = (T.boom || 3.6) * (m.big === 2 ? 1.5 : 1), sk = skillOf(G), cy = m.y + 0.5, power = T.boom ? T.dmg : 30; // a Volatile elite of another kind makes a smaller bang
   m.boomed = true;
   api.cast({ t: 'hboom', x: r1(m.x), y: r1(cy), z: r1(m.z), r: R });
+  if (api.hole) api.hole(m.x, cy, m.z, R * 0.42, false, 0); // and a crater
   for (const e of [...G.ents.values()]) {
     if (!e.alive) continue;
     const dx = e.x - m.x, dy = e.y + 0.9 - cy, dz = e.z - m.z, d = Math.hypot(dx, dy, dz);
@@ -144,25 +148,46 @@ function boom(G, m, api, byId) {
   }
 }
 
-// walk one step along the shared route map (or straight at the target when right next to it)
-function walk(G, m, tgt, dt, i) {
+// walk one step along the shared route map (or straight at the target when right next to it).
+// Close to its target a gremlin swings out to one side (its own `flank` angle), so a pack surrounds you instead of queueing.
+// One that has no way to reach its target digs: through what is in front of it, or straight down when its target is below.
+function walk(G, m, tgt, dt, i, now) {
   const H = G.horde, nav = G.nav, dist = H.dist, mobs = G.mobs, nb = H.nb2 || (H.nb2 = []);
   let wx = 0, wz = 0;
   const k = nav.nodeAt(m.x, m.y, m.z), here = k >= 0 ? dist[k] : FAR;
-  if (tgt && (here <= 1 || here === FAR) && Math.abs(tgt.y - m.y) < 2.5) {
-    const dx = tgt.x - m.x, dz = tgt.z - m.z, d = Math.hypot(dx, dz);
-    if (d > m.r + 0.5) { wx = dx / d; wz = dz / d; }
+  const d = tgt ? Math.hypot(tgt.x - m.x, tgt.z - m.z) : 1e9, dy = tgt ? tgt.y - m.y : 0;
+  if (tgt && (here <= 1 || here === FAR) && Math.abs(dy) < 2.5) {
+    if (d > m.r + 0.5) { wx = (tgt.x - m.x) / d; wz = (tgt.z - m.z) / d; }
   } else if (here !== FAR) { // step to the neighbouring node that is closest to a Goober
     let bd = here, bj = -1;
     nav.next(k, nb);
     for (let t = 0; t < nb.length; t += 2) { const j = nb[t]; if (dist[j] < bd) { bd = dist[j]; bj = j; } }
     if (bj >= 0) {
-      const p = nav.pos(bj), dx = p[0] - m.x, dz = p[1] - m.z, d = Math.hypot(dx, dz) || 1;
-      wx = dx / d; wz = dz / d;
+      const p = nav.pos(bj), dx = p[0] - m.x, dz = p[1] - m.z, l = Math.hypot(dx, dz) || 1;
+      wx = dx / l; wz = dz / l;
     }
+  } else if (tgt && d < 40) { wx = (tgt.x - m.x) / (d || 1); wz = (tgt.z - m.z) / (d || 1); } // no route: head straight for them and dig
+  if (tgt && d < 12 && d > 2.2 && Math.abs(dy) < 2.5 && here !== FAR) { // flank
+    const a = m.flank * Math.min(1, (d - 2.2) / 8), c = Math.cos(a), s2 = Math.sin(a);
+    [wx, wz] = [wx * c - wz * s2, wx * s2 + wz * c];
   }
   [wx, wz] = spread(mobs, m, i, wx, wz);
-  steer(G, m, wx, wz, dt, here === FAR);
+  const x0 = m.x, z0 = m.z;
+  steer(G, m, wx, wz, dt, false);
+  if (here === FAR && tgt && d < 40 && (m.horde === 0 || m.horde === 1)) dig(G, m, tgt, d, dy, now, Math.hypot(m.x - x0, m.z - z0) < 0.02 * m.spd);
+}
+// a gremlin with no way through makes one (plain and big gremlins only, and only so many holes a second for the whole horde)
+function dig(G, m, tgt, d, dy, now, stuck) {
+  const H = G.horde;
+  if (now < m.digAt || !G.horde.api || !G.horde.api.carve) return;
+  H.digTokens = Math.min(DIG.per, (H.digTokens ?? DIG.per) + (now - (H.digT || now)) / 1000 * DIG.per); H.digT = now;
+  if (H.digTokens < 1) return;
+  let c = null, w = Math.max(0.55, m.r * 1.1);
+  if (dy < -2 && d < 3) c = { x0: m.x - w, y0: m.y - 1.6, z0: m.z - w, x1: m.x + w, y1: m.y + 0.2, z1: m.z + w }; // they are below: dig down
+  else if (stuck) { const cx = m.x - Math.sin(m.yaw) * (m.r + 0.5), cz = m.z - Math.cos(m.yaw) * (m.r + 0.5); c = { x0: cx - w, y0: m.y + 0.15, z0: cz - w, x1: cx + w, y1: m.y + m.h + 0.4, z1: cz + w }; }
+  if (!c) return;
+  m.digAt = now + DIG.every;
+  if (H.api.carve(c)) H.digTokens--;
 }
 // move a walking gremlin (wish direction wx, wz) and keep it on the floor: it walks up steps and falls down holes
 function steer(G, m, wx, wz, dt, loose) {
@@ -203,14 +228,29 @@ function fly(G, m, tgt, dt, i) {
   if (!tgt) return;
   const W = G.world, ax = tgt.x - m.x, ay = tgt.y + 1.2 - (m.y + 0.4), az = tgt.z - m.z, d = Math.hypot(ax, ay, az);
   if (d < 0.9) return;
+  // its target is down below (in a tunnel or a room) and it cannot fly straight there: follow the walkers' route, low down
+  if (ay < -2.5 && (m.blockedAt || 0) > Date.now() - 1500) {
+    const nav = G.nav, H = G.horde, nb = H.nb2 || (H.nb2 = []), k = nav.nodeAt(m.x, m.y, m.z);
+    if (k >= 0 && H.dist[k] !== FAR) {
+      let bd = H.dist[k], bj = -1;
+      nav.next(k, nb);
+      for (let t = 0; t < nb.length; t += 2) if (H.dist[nb[t]] < bd) { bd = H.dist[nb[t]]; bj = nb[t]; }
+      if (bj >= 0) {
+        const p = nav.pos(bj), dx = p[0] - m.x, dz = p[1] - m.z, l = Math.hypot(dx, dz) || 1, step = m.spd * (m.slowK || 1) * dt;
+        m.x += dx / l * step; m.z += dz / l * step; m.y += (p[2] + 1.3 - m.y) * Math.min(1, dt * 4); m.yaw = Math.atan2(-dx, -dz);
+        return;
+      }
+    }
+  }
   let dx = ax / d, dy = ay / d, dz = az / d;
   const hit = W.raycast(m.x, m.y + 0.4, m.z, dx, dy, dz, Math.min(d, 2.2));
   if (hit && hit.t < d - 0.5) {
+    m.blockedAt = Date.now();
     if (hit.ny < -0.5) { dy = -0.2; } // under a roof: keep going sideways
     else { dx *= 0.15; dz *= 0.15; dy = 1; }
     const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l;
   }
-  const [sx, sz] = spread(G.mobs, m, i, 0, 0), step = m.spd * (m.slowK || 1) * dt;
+  const [sx, sz] = spread(G.mobs, m, i, 0, 0), step = m.spd * (m.slowK || 1) * (m.rush || 1) * dt;
   m.x += (dx + sx * 0.5) * step; m.y += dy * step; m.z += (dz + sz * 0.5) * step;
   m.y = Math.max(G.nav.floorAt(m.x, m.y, m.z) + 0.8, Math.min(70, m.y));
   m.yaw = Math.atan2(-ax, -az);
@@ -237,18 +277,19 @@ function hop(G, m, tgt, dt, now, i) {
   }
   const k = nav.nodeAt(m.x, m.y, m.z), perched = k < 0 || m.y > nav.floor[k] + 0.3 || nav.state[k] === 2; // on a roof or a prop: can only leap from here
   const up = tgt ? tgt.y - m.y : 0;
-  if (tgt && now >= m.hopAt && (perched || (m.nearD < HOP_RANGE && (m.nearD > 3.5 || up > 1.2)))) {
-    const dx = tgt.x - m.x, dz = tgt.z - m.z, d = Math.hypot(dx, dz) || 1, reach = Math.min(d, HOP_RANGE);
+  if (tgt && now >= m.hopAt && up > -3 && (perched || (m.nearD < HOP_RANGE && (m.nearD > 3.5 || up > 1.2)))) { // (not at someone far below it: it walks down to them)
+    const lead = Math.min(0.8, Math.hypot(tgt.x - m.x, tgt.z - m.z) / 14), dx = tgt.x + (tgt.hvx || 0) * lead - m.x, dz = tgt.z + (tgt.hvz || 0) * lead - m.z, d = Math.hypot(dx, dz) || 1, reach = Math.min(d, HOP_RANGE); // aims where you are going
     const T = 0.5 + reach / 14, dy = d <= HOP_RANGE ? Math.max(-12, Math.min(14, up)) : 0;
     m.vx = dx / d * reach / T; m.vz = dz / d * reach / T; m.vy = Math.min(19, (dy + 0.5 * HOP_GRAV * T * T) / T);
     m.air = true; m.yaw = Math.atan2(-dx, -dz);
     return;
   }
-  if (!perched) walk(G, m, tgt, dt, i);
+  if (!perched) walk(G, m, tgt, dt, i, now);
 }
 
 function spitAt(G, m, tgt, api) {
-  const H = G.horde, ox = m.x, oy = m.y + 0.8, oz = m.z, dx = tgt.x - ox, dy = tgt.y + 1 - oy, dz = tgt.z - oz, d = Math.hypot(dx, dy, dz) || 1;
+  const H = G.horde, ox = m.x, oy = m.y + 0.8, oz = m.z, d0 = Math.hypot(tgt.x - ox, tgt.z - oz), lead = d0 / SPIT.speed * 0.8; // aims where you will be
+  const dx = tgt.x + (tgt.hvx || 0) * lead - ox, dy = tgt.y + 1 - oy, dz = tgt.z + (tgt.hvz || 0) * lead - oz, d = Math.hypot(dx, dy, dz) || 1;
   const T = d / SPIT.speed, s = { id: H.nextSpit++, by: m.id, dmgK: m.dmgK, aff: m.aff, x: ox, y: oy, z: oz, vx: dx / T, vy: dy / T + 0.5 * SPIT.grav * T, vz: dz / T, t: 0 };
   H.spits.push(s);
   api.cast({ t: 'spit', id: s.id, o: [r1(ox), r1(oy), r1(oz)], v: [r1(s.vx), r1(s.vy), r1(s.vz)] });
@@ -260,7 +301,8 @@ function stepSpits(G, dt, api) {
     s.t += dt; s.vy -= SPIT.grav * dt;
     const sp = Math.hypot(s.vx, s.vy, s.vz), len = sp * dt, hit = W.raycast(s.x, s.y, s.z, s.vx / sp, s.vy / sp, s.vz / sp, len);
     let done = s.t > SPIT.life || !!hit, who = null;
-    if (hit) { s.x = hit.x; s.y = hit.y; s.z = hit.z; } else { s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt; }
+    if (hit) { s.x = hit.x; s.y = hit.y; s.z = hit.z; if (api.chip && hit.s >= 0) api.chip(hit.x - hit.nx * 0.1, hit.y - hit.ny * 0.1, hit.z - hit.nz * 0.1, 45 * s.dmgK); } // acid eats into what it hits
+    else { s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt; }
     for (const e of G.ents.values()) {
       if (!e.alive) continue;
       if (Math.abs(e.x - s.x) < SPIT_HIT && Math.abs(e.z - s.z) < SPIT_HIT && s.y > e.y - 0.15 && s.y < e.y + (e.duck ? 1.1 : 1.8) + 0.15) { who = e; break; }
@@ -270,6 +312,28 @@ function stepSpits(G, dt, api) {
   }
 }
 
+// Big gremlins charge: they stop, rear up for a moment (gact), then barrel straight at you, smashing through walls.
+// Returns true while busy with a charge.
+function brute(G, m, tgt, dt, now, api, sk) {
+  const c = m.charge;
+  if (!c) {
+    if (!tgt || now < m.chargeAt || m.nearD > BRUTE.range || m.nearD < 3.5 || Math.abs(tgt.y - m.y) > 2.5) return false;
+    const d = m.nearD || 1;
+    m.charge = { at: now + BRUTE.wind, end: now + BRUTE.wind + BRUTE.dur, dx: (tgt.x - m.x) / d, dz: (tgt.z - m.z) / d, hit: false };
+    m.chargeAt = now + BRUTE.cd * (0.8 + Math.random() * 0.4); m.yaw = Math.atan2(-(tgt.x - m.x), -(tgt.z - m.z));
+    api.cast({ t: 'gact', id: m.id, k: 'bcharge', ms: BRUTE.wind, x: r1(m.x), z: r1(m.z) });
+    return true;
+  }
+  if (now < c.at) return true; // rearing up
+  if (now >= c.end) { m.charge = null; return false; }
+  const step = m.spd * BRUTE.mul * (m.slowK || 1) * dt, lim = G.world.half - 1;
+  m.x = Math.max(-lim, Math.min(lim, m.x + c.dx * step)); m.z = Math.max(-lim, Math.min(lim, m.z + c.dz * step));
+  if (api.carve && now >= (m.smashAt || 0)) { m.smashAt = now + 180; const cx = m.x + c.dx * (m.r + 0.4), cz = m.z + c.dz * (m.r + 0.4); api.carve({ x0: cx - 1, y0: m.y + 0.3, z0: cz - 1, x1: cx + 1, y1: m.y + m.h + 0.2, z1: cz + 1 }); }
+  fall(G, m, dt);
+  for (const e of G.ents.values()) if (!c.hit && e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.z - m.z) < m.r + 0.9 && Math.abs(e.y - m.y) < 2) { c.hit = true; api.damage(e, m.id, 34 * m.dmgK * sk.dmg, -2); if (m.aff) touch(G, m, e, now, api); }
+  return true;
+}
+
 // api: { cast, damage, scores }
 export function updateHorde(G, dt, now, live, api) {
   G.hordeCast = api.cast;
@@ -277,17 +341,18 @@ export function updateHorde(G, dt, now, live, api) {
   // boomers that were bonked go off (this can set off their neighbours, which then go off next tick)
   const goesBoom = m => HORDE[m.horde].boom || (m.aff & A.volatile);
   for (const m of [...G.mobs]) {
-    if (m.alive) continue;
+    if (m.alive || m.horde === undefined) continue;
     if (!m.boomed && goesBoom(m)) boom(G, m, api, m.killer || 0);
     if ((m.aff & A.splitter) && !m.split && m.killer) { m.split = true; for (const dx of [-0.7, 0.7]) spawnOne(G, m.horde === 1 ? 0 : m.horde, now, 0, [m.x + dx, m.z + dx * 0.5], true); } // Splitting: two little ones pop out
   }
-  if (G.mobs.some(m => !m.alive)) G.mobs = G.mobs.filter(m => m.alive || (goesBoom(m) && !m.boomed));
+  if (G.mobs.some(m => !m.alive && m.horde !== undefined)) G.mobs = G.mobs.filter(m => m.alive || m.horde === undefined || (goesBoom(m) && !m.boomed));
   const mobs = G.mobs;
   if (!live) return;
 
   // waves: when the last gremlin of a wave is bonked, the next (bigger) wave is on its way
   for (let i = H.pending.length - 1; i >= 0; i--) { const p = H.pending[i]; if (now >= p.when) { H.pending.splice(i, 1); spawnOne(G, p.type, now, p.big, p.at); } } // portals that are due
-  if (!H.toSpawn && !mobs.length && !H.pending.length) {
+  const grems = mobs.reduce((n, m) => n + (m.horde !== undefined ? 1 : 0), 0); // (giants in the final round do not count)
+  if (!H.toSpawn && !grems && !H.pending.length) {
     if (!H.nextWaveAt) H.nextWaveAt = now + WAVE_GAP;
     else if (now >= H.nextWaveAt) {
       H.wave++; H.nextWaveAt = 0; G.waveNo = H.wave;
@@ -300,7 +365,7 @@ export function updateHorde(G, dt, now, live, api) {
   if (H.minis && H.toSpawn <= H.total * 0.6 && now >= H.spawnAt) { // mini bosses turn up once the wave is under way
     if (openPortal(G, MINI_KINDS[Math.floor(Math.random() * MINI_KINDS.length)], now, 2, api)) { H.minis--; H.spawnAt = now + SPAWN_EVERY; }
   }
-  if (H.toSpawn && now >= H.spawnAt && mobs.length + H.pending.length < maxAlive(H.wave)) {
+  if (H.toSpawn && now >= H.spawnAt && grems + H.pending.length < maxAlive(H.wave) * (G.ffa ? 0.6 : 1)) {
     H.spawnAt = now + SPAWN_EVERY;
     let type = pickType(H.wave);
     if (H.brutes && Math.random() < H.brutes / H.toSpawn + 0.05) { type = 1; H.brutes--; }
@@ -310,18 +375,27 @@ export function updateHorde(G, dt, now, live, api) {
   if (now >= H.flowAt || H.nav !== nav) { H.flowAt = now + FLOW_EVERY; buildFlow(G); }
   const shock = now >= H.shockAt; if (shock) H.shockAt = now + 500; // Shocking elites zap twice a second
 
+  H.api = api;
   for (let i = 0; i < mobs.length; i++) {
     const m = mobs[i], T = HORDE[m.horde];
-    if (!m.alive) continue;
+    if (!m.alive || m.horde === undefined) continue; // (giants in the final round are moved by the monster code)
     nearest(G, m);
     const tgt = m.near, dyT = tgt ? tgt.y - m.y : 0;
+    if (m.rushUntil && now >= m.rushUntil) { m.rush = 1; m.rushUntil = 0; }
+    if (m.horde === 1 && brute(G, m, tgt, dt, now, api, sk)) continue; // a brute in the middle of a charge
     if ((m.aff & A.regen) && m.hp < m.maxHp && now - (m.hurtAt || 0) > 2500) { m.regenAcc += m.maxHp * 0.08 * dt; if (m.regenAcc >= 1) { const n = Math.floor(m.regenAcc); m.regenAcc -= n; m.hp = Math.min(m.maxHp, m.hp + n); } }
     if ((m.aff & A.shocking) && shock) for (const e of G.ents.values()) if (e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.y - m.y, e.z - m.z) < m.r + 3) api.damage(e, m.id, 4 * m.dmgK * sk.dmg, -7);
 
     if (T.boom) {
       if (m.fuseAt) { if (now >= m.fuseAt) { m.alive = false; boom(G, m, api, 0); } continue; } // fuse lit: it stands still, then bang
       if (tgt && m.nearD < 2.3 && Math.abs(dyT) < 2.5 && now >= tgt.safeUntil) { m.fuseAt = now + FUSE; continue; }
-      walk(G, m, tgt, dt, i);
+      // a wall between it and someone close: it goes up against the wall and blows it open
+      if (tgt && m.nearD < 8 && now >= m.losAt) {
+        m.losAt = now + 300;
+        const dx = tgt.x - m.x, dy = tgt.y + 0.8 - (m.y + 0.6), dz = tgt.z - m.z, d = Math.hypot(dx, dy, dz) || 1, h = G.world.raycast(m.x, m.y + 0.6, m.z, dx / d, dy / d, dz / d, d);
+        if (h && h.s >= 0 && h.t < 1.1) { m.fuseAt = now + FUSE; continue; }
+      }
+      walk(G, m, tgt, dt, i, now);
       continue;
     }
     if (T.spit) {
@@ -333,12 +407,14 @@ export function updateHorde(G, dt, now, live, api) {
       if (tgt && m.los) {
         m.yaw = Math.atan2(-(tgt.x - m.x), -(tgt.z - m.z));
         if (now >= m.spitAt && now >= tgt.safeUntil) { m.spitAt = now + SPIT_EVERY * (0.8 + Math.random() * 0.4); spitAt(G, m, tgt, api); }
-      } else walk(G, m, tgt, dt, i);
+        if (m.nearD < 6) { const d = m.nearD || 1; steer(G, m, -(tgt.x - m.x) / d, -(tgt.z - m.z) / d, dt * 0.8, false); m.yaw = Math.atan2(-(tgt.x - m.x), -(tgt.z - m.z)); } // too close: back off while spitting
+      } else walk(G, m, tgt, dt, i, now);
       continue;
     }
+    if (tgt && !m.rushUntil && now >= m.lungeAt && m.nearD < LUNGE.range && m.nearD > 1.2 && Math.abs(dyT) < 1.5 && (m.horde === 0 || T.fly)) { m.rush = T.fly ? 1.7 : LUNGE.mul; m.rushUntil = now + LUNGE.ms * (T.fly ? 2 : 1); m.lungeAt = now + LUNGE.cd * (0.7 + Math.random() * 0.6); } // a quick lunge (bats: a swoop)
     if (T.fly) fly(G, m, tgt, dt, i);
     else if (T.hop) hop(G, m, tgt, dt, now, i);
-    else walk(G, m, tgt, dt, i);
+    else walk(G, m, tgt, dt, i, now);
     // chomp
     if (tgt && now >= m.biteAt && m.nearD < m.r + 0.95 && now >= tgt.safeUntil && (T.fly ? Math.abs(tgt.y + 0.9 - m.y) < 1.5 : Math.abs(dyT) < 2)) {
       m.biteAt = now + BITE_EVERY;
@@ -347,7 +423,7 @@ export function updateHorde(G, dt, now, live, api) {
     }
   }
   const lim = G.world.half - 1;
-  for (const m of mobs) { m.x = Math.max(-lim, Math.min(lim, m.x)); m.z = Math.max(-lim, Math.min(lim, m.z)); }
+  for (const m of mobs) if (m.horde !== undefined) { m.x = Math.max(-lim, Math.min(lim, m.x)); m.z = Math.max(-lim, Math.min(lim, m.z)); }
   if (H.spits.length) stepSpits(G, dt, api);
   if (G.scoreDirty && now - (G.scoreAt || 0) > 1000) { G.scoreDirty = false; G.scoreAt = now; api.cast(api.scores()); }
 }
@@ -355,7 +431,7 @@ export function updateHorde(G, dt, now, live, api) {
 // The horde part of the regular update sent to players: one short line per gremlin, plus the wave counter.
 // line = [id, kind, x, y, z, facing, health, state] (state 1 = a boomer with its fuse lit, 2 = a hopper in the air)
 export function hordeSnap(G) {
-  const H = G.horde, alive = G.mobs.filter(m => m.alive);
+  const H = G.horde, alive = G.mobs.filter(m => m.alive && m.horde !== undefined);
   // line = [..., state, item mask, size] (size 0 plain, 1 elite, 2 mini boss); the last two are left off for plain gremlins
   return { h: alive.map(m => { const l = [m.id, m.horde, r1(m.x), r1(m.y), r1(m.z), r1(m.yaw), m.hp, m.fuseAt ? 1 : m.air ? 2 : 0]; if (m.aff || m.big || m.small) l.push(m.aff, m.small ? 3 : m.big); return l; }), hw: [H.wave, H.toSpawn + H.pending.length + alive.length, H.total] };
 }

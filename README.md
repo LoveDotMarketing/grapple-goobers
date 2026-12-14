@@ -134,6 +134,39 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
 
 All the numbers live in `shared/rogue.js`.
 
+## The map breaks (and there is a lot under it)
+
+Almost everything can be blown apart: walls, floors, towers, cars, the street and the ground under it.
+
+- **Explosions blow craters.** The bigger the blast, the bigger the hole: rockets and grenades dig into the street, a Mini Nuke
+  digs a pit.
+- **Bullets wear things down.** Keep shooting the same spot and a 1 m chunk breaks off. Buildings give way fastest; the ground
+  takes the longest.
+- **Things fall down.** Shoot or blast away what holds something up (a tower's legs, a skyway's pylons) and the rest drops,
+  squashes whatever is underneath and leaves a pile of rubble.
+- **What never breaks:** the platform a gun, boost, bonus, re-roll gem, gamble machine or B-O-N-K letter stands on (on a street
+  only the bit right under it), and bedrock 10 m down. Things that float on purpose (sky pads) stay up.
+- **Under the ground:** sewer tunnels run under every street, with a glowing water channel. Get down by a **stairwell** in the
+  street, drop through a **manhole**, fall through a **sinkhole** in a park, or just blast your own way down. About half the
+  blocks have a **vault**, **cavern** or **pool room** underneath with a gun or a boost in it. Grapple back out, or take the stairs.
+- Bots and gremlins know about holes and the underground: they take the stairs, drop down holes, and follow you below.
+
+What breaks the map in Rogue-like mode:
+
+| Item | What it does to the map |
+| --- | --- |
+| Rockets, grenades, Big Bomb, Cluster Rocket bomblets, Parting Gift | Craters (Big Bang makes them bigger) |
+| Heavy Rounds (gun modifier) | Bullets wear the map down 50% faster |
+| 💨 Zoom Dash | Smashes a way through walls in the direction you dash |
+| 🌊 Bonk Wave | Blows away the walls around you (your floor stays) |
+| ⛏️ Burrow (new ability) | Blows a shaft straight down under you |
+| 🏗️ Demolisher (new augment) | Bullets wear the map down 50% faster, blasts dig 40% bigger holes (per stack) |
+| 🪨 Rubble Rain (new power) | Whenever you break part of the map, chunks fly out and hit enemies within 4 m |
+| Fireworks, Lucky Seven, Shrapnel Storm, Black Hole | Their blasts dig craters too |
+| Show-off, Phoenix | Blow away the walls around you |
+| ☄️ Meteor Landing | Lands with a crater |
+| ⛈️ Storm Caller | Every strike leaves a scorched pit |
+
 ## Horde rounds
 
 Turn on **Horde rounds** in the lobby (every other round, or every round). Everyone - bots too - is on one
@@ -142,12 +175,15 @@ the map at once. Every gremlin you bonk counts as a bonk, and the most bonks win
 
 | Gremlin | What it does |
 | --- | --- |
-| 🟢 Gremlin | Runs at the nearest Goober and bites. |
-| 🟣 Big Gremlin | Slow and tough with a big bite. From wave 2. |
-| 🔵 Bat Gremlin | Flies straight at you, over buildings. Weak, but high ground will not save you. |
-| 🟠 Hopper Gremlin | Leaps at you, and up on to roofs. |
-| 🔴 Boomer Gremlin | Runs up, lights its fuse (it blinks and whistles) and explodes. Bonk it early and it blows up the gremlins around it instead. From wave 2. |
-| 🟦 Spitter Gremlin | Stops at a distance and spits slow blobs you can dodge. From wave 2. |
+| 🟢 Gremlin | Runs at the nearest Goober, spreads out to surround you, lunges when close, and bites. |
+| 🟣 Big Gremlin | Slow and tough with a big bite. Rears up, then **charges** straight at you, smashing through walls. From wave 2. |
+| 🔵 Bat Gremlin | Flies straight at you, over buildings, and swoops when close. If you are underground it follows the tunnels down. |
+| 🟠 Hopper Gremlin | Leaps at you (aiming where you are running to), and up on to roofs. |
+| 🔴 Boomer Gremlin | Runs up, lights its fuse (it blinks and whistles) and explodes, leaving a crater. Hide behind a wall and it blows the wall open. Bonk it early and it blows up the gremlins around it instead. From wave 2. |
+| 🟦 Spitter Gremlin | Keeps its distance (backs off if you rush it) and spits slow blobs aimed where you are going. The acid eats into walls. From wave 2. |
+
+**Nowhere to hide.** Gremlins follow you down stairwells and holes. If there is no way to reach you, plain and big gremlins
+dig: through the wall in front of them, or straight down when you are underneath them.
 
 **The wave number carries on through the whole match.** If one horde round ends on wave 4, the next horde round starts on
 wave 5. Every wave gremlins get 12% more health and a touch (1.5%) more speed.
@@ -168,13 +204,20 @@ each wave, up to 60), and the gremlins have an item pool of their own:
 
 ## Monster rounds
 
-Every 3rd round nobody fights each other. Instead a giant monster stomps along the streets:
+Every 3rd round nobody fights each other. Instead a giant monster comes for you, flattening the city on the way:
 🐍 Sir Hiss-a-Lot, 🦍 Kong Bonk, 🕷️ Itsy Bitsy or 🦆 Quackzilla.
+
+- **It walks straight through buildings.** Whatever is in its way is smashed.
+- **Stomp:** get close and it stomps. A red ring of sparks shows where, about a second before the shockwave hits; it also
+  leaves a crater. Hiding underground? It stomps right over you to break in.
+- **Throw:** from further away it rips a chunk out of a building and lobs it at where you are running to.
+- **Charge:** from across the map it roars and charges, flattening everything (and everyone) in its path.
+- **Laser eyes burn through cover:** behind a wall, the beam melts a hole in it until it can see you.
 
 - Everyone (bots too) is on one team and gets all five guns. Rockets and grenades hurt a giant
   1.5x as much.
 - The giant is slow, but if it can see you within about 55 m its eyes warm up for a moment and
-  then fire lasers. Break its line of sight - get behind a building.
+  then fire lasers. Break its line of sight - but cover does not last long.
 - Bonk it before the timer runs out to win. The round goes to whoever did the most damage.
 - **Won:** the next round is a bonus round with guns and boosts everywhere.
 - **Lost:** mini monsters crash the next round and zap everyone during the normal fight. The

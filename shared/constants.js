@@ -43,7 +43,7 @@ export const MINI_SCALE = 0.2;
 //   spit = stops at a distance and spits slow blobs you can dodge
 // from = first wave it can appear in, share = how common it is next to the plain gremlin (10)
 export const HORDE = [
-  { key: 'grunt', name: 'Gremlin', r: 0.45, h: 1.15, hp: 40, spd: 5.4, dmg: 10, scale: 1, color: 0x7bd843, dark: 0x3f8f1f, from: 1, share: 10 },
+  { key: 'grunt', name: 'Gremlin', r: 0.45, h: 1.15, hp: 40, spd: 5.4, dmg: 12, scale: 1, color: 0x7bd843, dark: 0x3f8f1f, from: 1, share: 10 },
   { key: 'brute', name: 'Big Gremlin', r: 0.85, h: 2.1, hp: 260, spd: 3.7, dmg: 26, scale: 1.85, color: 0xb04bd8, dark: 0x6a2391, from: 2, share: 0 },
   { key: 'flyer', name: 'Bat Gremlin', r: 0.45, h: 0.95, hp: 24, spd: 6.6, dmg: 8, scale: 0.9, color: 0x4dabf7, dark: 0x1c5d99, from: 1, share: 3, fly: true },
   { key: 'hopper', name: 'Hopper Gremlin', r: 0.45, h: 1.1, hp: 34, spd: 5, dmg: 14, scale: 0.95, color: 0xffa94d, dark: 0xc25e00, from: 1, share: 3, hop: true },
