@@ -967,7 +967,9 @@ function onMessage(ws, m) {
         else if (Object.hasOwn(CLASSES, m.k) && m.k !== e.rg.cls && !e.rg.xcls.includes(m.k)) e.rg.xcls.push(m.k); else return;
         e.rg.pend--; e.rg.need2 = e.rg.pend > 0;
       }
-      else if (m.t === 'cls') { if (e.rg.need && !e.rg.cls && Object.hasOwn(CLASSES, m.k)) { e.rg.cls = m.k; e.rg.need = false; } } // choose a class (once)
+      else if (m.t === 'cls') { // choose a first class (once). Any class choice already earned (say from B-O-N-K) comes up straight after it.
+        if (e.rg.need && !e.rg.cls && Object.hasOwn(CLASSES, m.k)) { e.rg.cls = m.k; e.rg.need = false; e.rg.need2 = e.rg.pend > 0; }
+      }
       else if (m.t === 'reroll') { // new offers: a re-roll token if you have one, gold if not. The free pick only takes tokens.
         const draft = m.what === 'draft';
         if (draft && (!e.rg.draft || e.rg.draft.some(d => d.sold))) return;
