@@ -329,6 +329,7 @@ const ORB_GEO = new THREE.SphereGeometry(0.24, 12, 10), ORB_MAT = new THREE.Mesh
 const ORB_RIM = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), new THREE.MeshBasicMaterial({ color: 0x2b1b4b, side: THREE.BackSide }));
 const AURA_GEO = new THREE.TorusGeometry(1, 0.035, 6, 48).rotateX(Math.PI / 2);
 const orbPool = [], auraPool = [], portalPool = [];
+const HOLE_GEO = new THREE.SphereGeometry(1, 20, 16), HOLE_MAT = new THREE.MeshBasicMaterial({ color: 0x0b0714 });
 const PORTAL_GEO = new THREE.CylinderGeometry(0.55, 0.9, 12, 12, 1, true).translate(0, 6, 0);
 const PORTAL_MAT = new THREE.MeshBasicMaterial({ color: 0x9d4edd, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
 const PORTAL_RING = new THREE.MeshBasicMaterial({ color: 0xff5fa2, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -356,8 +357,8 @@ function updatePowerFx(dt, t, now) {
       const o = posOf(id); if (!o || o.alive === false) continue;
       const h = o.isMob ? o.h : 1.8, w = o.isMob ? o.r : 0.4;
       if (st.burn > now && Math.random() < dt * 26) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + Math.random() * h, o.z + (Math.random() - 0.5) * w * 2, 0, 2.2, 0, 0.45, 0.14, -4, Math.random() < 0.5 ? 0xff8a1f : 0xffd23f);
-      if (st.mark > now && Math.random() < dt * 16) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + h + 0.3, o.z + (Math.random() - 0.5) * w * 2, 0, -1.2, 0, 0.5, 0.11, 0, 0xff2b2b); // Marked: red rain over its head
-      if (st.chill > now && Math.random() < dt * 14) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + Math.random() * h, o.z + (Math.random() - 0.5) * w * 2, 0, -0.6, 0, 0.6, 0.1, 1, Math.random() < 0.5 ? 0x9bf6ff : 0xffffff);
+      if (st.mark > now && Math.random() < dt * 45) { const a = t * 7 + Math.random() * 0.6, rr = w + 0.35; fx.spark(o.x + Math.cos(a) * rr, o.y + h + 0.45, o.z + Math.sin(a) * rr, 0, -0.4, 0, 0.35, 0.17, 0, 0xff2b2b); } // Marked: a red ring spinning over its head
+      if (st.chill > now && Math.random() < dt * 30) fx.spark(o.x + (Math.random() - 0.5) * w * 2, o.y + Math.random() * h, o.z + (Math.random() - 0.5) * w * 2, 0, -0.6, 0, 0.6, 0.1, 1, Math.random() < 0.5 ? 0x9bf6ff : 0xffffff);
     }
     for (let i = S.patches.length - 1; i >= 0; i--) {
       const p = S.patches[i];
@@ -368,7 +369,9 @@ function updatePowerFx(dt, t, now) {
   // black holes: a swirl of dark sparks falling inwards; if it is an enemy's and I am close, it drags me in too
   for (let i = S.holes.length - 1; i >= 0; i--) {
     const q = S.holes[i];
-    if (q.until < now || S.phase !== 'playing') { S.holes.splice(i, 1); continue; }
+    if (q.until < now || S.phase !== 'playing') { if (q.mesh) scene.remove(q.mesh); S.holes.splice(i, 1); continue; }
+    if (!q.mesh) { q.mesh = new THREE.Mesh(HOLE_GEO, HOLE_MAT); q.rim = new THREE.Mesh(AURA_GEO, PORTAL_RING); q.mesh.add(q.rim); scene.add(q.mesh); } // a black ball with a spinning bright rim
+    { const k = 1 - (q.until - now) / 2000; q.mesh.position.set(q.x, q.y, q.z); q.mesh.scale.setScalar(0.5 + k * 1.3 + Math.sin(t * 25) * 0.08); q.rim.scale.setScalar(1.6 + Math.sin(t * 9) * 0.3); q.rim.rotation.set(t * 3, 0, t * 2); }
     for (let k = 0; k < 3; k++) { const a = Math.random() * 6.28, r = 2 + Math.random() * 7; fx.spark(q.x + Math.cos(a) * r, q.y + (Math.random() - 0.5) * 3, q.z + Math.sin(a) * r, -Math.cos(a) * r * 2.2, 0, -Math.sin(a) * r * 2.2, 0.4, 0.13, 0, Math.random() < 0.6 ? 0x2b1b4b : 0xc65bff); }
     if (me.alive && q.by !== S.id && (S.mode === 'pvp' || S.ffa)) { const dx = q.x - me.x, dz = q.z - me.z, d = Math.hypot(dx, dz); if (d < 11 && d > 0.5) { me.vx += dx / d * 55 * dt; me.vz += dz / d * 55 * dt; } }
   }
@@ -464,7 +467,7 @@ function startRound(m) {
   S.rogue = !!m.rg; S.ffa = !!m.ffa; S.kind = m.kind || '';
   if (!S.rogue) { S.rg = null; S.st = bodyStats(null); }
   UI.setMaxHp(S.st.maxHp); UI.show('rgHud', S.rogue); if (S.rogue) RUI.hudBuild(S);
-  me.abilAt = [0, 0]; me.frenzyUntil = 0; S.status.clear(); S.patches.length = 0; S.portals.length = 0; S.holes.length = 0; S.chillUntil = 0;
+  me.abilAt = [0, 0]; me.frenzyUntil = 0; S.status.clear(); S.patches.length = 0; S.portals.length = 0; for (const q of S.holes) if (q.mesh) scene.remove(q.mesh); S.holes.length = 0; S.chillUntil = 0;
   loadMap(m.map);
   for (const p of S.pickups) { scene.remove(p.g); p.dispose(); }
   S.pickups = m.pickups.map(a => { const p = makePickup({ k: a[0], t: a[1], x: a[2], y: a[3], z: a[4], on: !!a[5] }); scene.add(p.g); return p; });
@@ -556,7 +559,7 @@ const H = {
   s(m) {
     for (const a of m.p) {
       if (a[0] === S.id) {
-        if (me.alive && a[6] !== me.hp) { me.hp = a[6]; UI.hudHealth(me.hp); }
+        if (me.alive && a[6] !== me.hp) { if (a[6] > me.hp && me.hp > 0) UI.healFlash(a[6] - me.hp); me.hp = a[6]; UI.hudHealth(me.hp); } // healing shows as a green pulse and a +N
         me.safe = !!(a[8] & 32);
         continue;
       }
@@ -646,6 +649,7 @@ const H = {
     sfx.zap(volAt(m.p[0][0], m.p[0][1], m.p[0][2]));
   },
   pboom(m) { // a power went bang. c: 1 fireworks, 2 lucky seven, 3 show-off nova, 4 meteor landing
+    if (m.c === 5) { fx.boom(m.x, m.y, m.z, m.r, 0xffd23f); for (let i = 0; i < 3; i++) fx.burst(m.x, m.y + i * 0.5, m.z, 40, [0xffd23f, 0xfff3a8, 0xffffff], 11, 1.2, 0.15, 5); sfx.crit(volAt(m.x, m.y, m.z)); sfx.bonk(volAt(m.x, m.y, m.z)); return; } // Golden Gun: a fountain of gold
     const cols = m.c === 1 ? CONFETTI : m.c === 2 ? [0xffd23f, 0xffffff, 0xff5fa2] : m.c === 3 ? [0xc65bff, 0x9bf6ff, 0xffffff] : [0xff8a1f, 0xffd23f, 0x8d6e63];
     const v = volAt(m.x, m.y, m.z);
     fx.boom(m.x, m.y, m.z, m.r * 0.8, cols[0]);
@@ -745,6 +749,7 @@ const H = {
     if (p) { scene.remove(p.mesh); S.projs.delete(m.id); }
     const W = WEAPONS[m.w];
     const blastR = m.r || W.radius; // rogue-like guns and abilities can have bigger blasts
+    if (m.lucky) { fx.burst(m.x, m.y, m.z, 40, [0xffd23f, 0xffffff, 0x5be04a], 12, 1, 0.15); if (m.by === S.id) { sfx.crit(); UI.announce('', '🍀 Lucky shot! Double damage', 900); } } // a lucky rocket or grenade
     fx.boom(m.x, m.y, m.z, blastR * 0.85, W.color);
     sfx.boom(Math.max(0.08, volAt(m.x, m.y, m.z)));
     if (me.alive && S.phase === 'playing') {
@@ -1042,9 +1047,11 @@ function tryFire(now) {
       const head = !target.isMob && ey > target.y + (target.flags & 64 ? 0.72 : 1.37);
       const lucky = W.crit && Math.random() < W.crit ? 2 : 1, hunt = target.isMob && S.rg ? Math.pow(1.4, augCount(S.rg.b, 'hunter')) : 1;
       hits.set(target.id, (hits.get(target.id) || 0) + W.dmg * (head ? S.st.head : 1) * lucky * hunt);
+      if (lucky > 1) { fx.burst(ex, ey, ez, 14, [0xffd23f, 0xffffff, 0x5be04a], 6, 0.5, 0.12); S.critAt = now; } // a Lucky Shot: gold-and-green burst and a ping
       fx.burst(ex, ey, ez, 4, CONFETTI, 3, 0.4, 0.08);
     } else if (wall) fx.burst(ex, ey, ez, 3, [0xffffff, 0xdddddd], 2.5, 0.3, 0.07);
   }
+  if (S.critAt === now) { sfx.crit(); UI.announce('', '🍀 Lucky shot! Double damage', 700); }
   send({ t: 'shot', w: me.cur, o: [r2(ox), r2(oy), r2(oz)], e: ends, h: [...hits].map(([id, dm]) => [id, Math.round(dm)]) });
 }
 
@@ -1181,6 +1188,11 @@ function updateHud(now) {
       }
     }
     if (S.rogue) RUI.hudCooldowns(now, me.abilAt, me.abilCd);
+    { // what is protecting or boosting me right now
+      const tag = (me.safe && now > S.warmEnd + 1600 ? '🛡️ Nothing can hurt you ' : '') + (now < me.frenzyUntil ? `😤 FRENZY ${Math.ceil((me.frenzyUntil - now) / 1000)}s ` : '') + (now < S.chillUntil ? '❄️ Slowed ' : '');
+      if (tag !== S.buffHud) { S.buffHud = tag; $('buffs').textContent = tag; }
+      if (now < me.frenzyUntil && Math.random() < 0.3) fx.spark(me.x + (Math.random() - 0.5), me.y + 0.3, me.z + (Math.random() - 0.5), 0, 3, 0, 0.5, 0.1, -2, 0xff5a3c);
+    }
     $('grapFill').style.width = (me.grapple ? 100 : clamp(1 - (me.grappleReady - now) / (350 * S.st.grapple), 0, 1) * 100) + '%';
     if (!me.alive && S.deathAt) $('dead').innerHTML = `💫 BONKED by ${esc(S.killer || '???')}!<br><small>Back in ${Math.max(0, Math.ceil((S.respawnAt - now) / 1000))}…</small>`;
     $('cross').style.display = me.alive ? '' : 'none';

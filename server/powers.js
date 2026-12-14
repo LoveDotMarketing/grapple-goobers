@@ -12,6 +12,8 @@ const lvl = (e, k) => {       // how many copies of power k this Goober has (som
 };
 const mul = (e, k) => powMul(e.rg, k) * bodyStats(e.rg).dmg;
 const dur = e => lv(e.rg, 'pyro', 1, 1.5, 2);
+// the floor under a point: the first solid thing below it (a roof, a platform), or the ground
+const floorUnder = (G, x, y, z) => { const h = G.world.raycast(x, y + 0.4, z, 0, -1, 0, 60); return h ? h.y : G.world.groundH(x, z); };
 const isFoe = (G, e, t) => t !== e && t.alive && (t.mob || G.mode === 'pvp' || G.ffa); // may e's powers hurt t?
 const mid = t => t.y + (t.mob ? t.h * 0.5 : 0.9);
 function foesNear(G, e, x, y, z, R, out = []) {
@@ -66,7 +68,7 @@ export function onHit(G, api, e, t, amt, now, w) {
   const gm = (b.gmods && b.gmods[w]) || [];
   if (gm.length) {
     if (gm.includes('p_mark')) { if (!(t.markUntil > now + 1500)) api.cast({ t: 'status', id: t.id, k: 'mark', ms: 3000 }); t.markUntil = now + 3000; }
-    if (gm.includes('p_golden')) { const giant = t.mob && t.horde === undefined && !t.mini; if (giant) extra += amt * 2; else if (t.hp - amt < (t.maxHp || bodyStats(t.rg).maxHp) * 0.4) { extra += t.hp; api.cast({ t: 'pboom', x: r1(t.x), y: r1(mid(t)), z: r1(t.z), r: 2, c: 2 }); } }
+    if (gm.includes('p_golden')) { const giant = t.mob && t.horde === undefined && !t.mini; if (giant) extra += amt * 2; else if (t.hp - amt < (t.maxHp || bodyStats(t.rg).maxHp) * 0.4) { extra += t.hp; api.cast({ t: 'pboom', x: r1(t.x), y: r1(mid(t)), z: r1(t.z), r: 2.6, c: 5 }); } }
     if (gm.includes('s_fire')) setBurn(G, api, e, t, 10 * bodyStats(b).dmg, now);
     if (gm.includes('b_chill')) setChill(G, api, e, t, 2500, now);
     if (gm.includes('s_storm') && now - (t.shardAt || 0) > 200) { t.shardAt = now; const x = t.x, y = mid(t), z = t.z; (G.later = G.later || []).push({ at: now + 60, run: () => blast(G, api, e, x, y, z, 3.6, 38 * bodyStats(b).dmg, Date.now(), 4) }); }
@@ -182,7 +184,9 @@ export function tick(G, api, dt, now) {
     }
     if (slow && (n = lvl(e, 'trail')) && (e.spd || 0) > 12 && now - (e.trailAt || 0) > 220) {
       e.trailAt = now;
-      const life = (2500 + 1200 * (n - 1)) * dur(e), y = Math.min(e.y, G.world.groundH(e.x, e.z) + 40);
+      // The fire lands on whatever is BELOW the Goober. Before, it was left hanging in the air at the Goober's own height,
+      // so a trail made while swinging on the grapple (the usual way to go this fast) burned nobody.
+      const life = (2500 + 1200 * (n - 1)) * dur(e), y = floorUnder(G, e.x, e.y, e.z);
       (G.patches = G.patches || []).push({ x: e.x, y, z: e.z, until: now + life, by: e.id, dps: (10 + 6 * (n - 1)) * mul(e, 'trail') });
       if (G.patches.length > 120) G.patches.shift();
       api.cast({ t: 'patch', x: r1(e.x), y: r1(y), z: r1(e.z), ms: Math.round(life) });
@@ -217,7 +221,7 @@ export function onBlast(G, api, p, now) {
   const gm = p.gm || [], e = G.ents.get(p.by);
   if (!gm.length || !e || !e.rg) return false;
   if (gm.includes('g_napalm')) for (let i = 0; i < 5; i++) {
-    const a = i * 1.26, r = i ? 2.2 : 0, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r, y = Math.max(G.world.groundH(x, z), p.y - 1.2);
+    const a = i * 1.26, r = i ? 2.2 : 0, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r, y = floorUnder(G, x, p.y + 0.6, z); // on the floor it went off on (a roof stays a roof)
     (G.patches = G.patches || []).push({ x, y, z, until: now + 4500, by: e.id, dps: 14 * bodyStats(e.rg).dmg });
     api.cast({ t: 'patch', x: r1(x), y: r1(y), z: r1(z), ms: 4500 });
   }

@@ -198,6 +198,13 @@ export function announce(main, sub = '', ms = 2600) {
   $('announce').classList.add('on');
   clearTimeout(annT); annT = setTimeout(() => $('announce').classList.remove('on'), ms);
 }
+// a green pulse on the health bar and a floating +N whenever something heals you (Leech, Vampire, Regrow, Snack, Reaper, Midas...)
+let healT = 0, healSum = 0;
+export function healFlash(n) {
+  const h = $('health'), tag = $('healTag');
+  healSum = performance.now() - healT < 1200 ? healSum + n : n; healT = performance.now();
+  tag.textContent = '+' + Math.round(healSum); tag.classList.remove('on'); h.classList.remove('heal'); void h.offsetWidth; tag.classList.add('on'); h.classList.add('heal');
+}
 export function hitMarker(kill) {
   const h = $('hitm'); h.classList.remove('on'); h.classList.toggle('kill', !!kill); void h.offsetWidth; h.classList.add('on');
 }

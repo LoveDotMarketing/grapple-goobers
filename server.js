@@ -474,7 +474,7 @@ function explode(p) {
   }
   const W0 = WEAPONS[p.w], lucky = p.crit && Math.random() < p.crit ? 2 : 1;
   const W = { radius: p.radius || W0.radius, dmg: (p.dmg || W0.dmg) * lucky };
-  cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: r2(W.radius) });
+  cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: r2(W.radius), lucky: lucky > 1 ? 1 : undefined });
   // smash whatever small bits of the map are right next to the blast
   const bust = [], B = G.map.boxes;
   for (const i of G.breakable) {
