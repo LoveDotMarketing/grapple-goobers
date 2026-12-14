@@ -440,7 +440,7 @@ function damage(e, byId, amt, w) {
     e.hp = 0; e.alive = false; e.grapple = null; e.deaths++; e.respawnAt = now + 3000;
     const k = G.ents.get(byId);
     if (k && k !== e) { k.kills++; k.total++; award(k, RG.player.score, RG.player.gold); }
-    Powers.onDeath(e);
+    Powers.onDeath(e); G.showDirty = true; // (an emptied Soul Jar must show as empty)
     if (k && k !== e && k.rg) Powers.onBonk(G, mobApi, k, e, now);
     cast({ t: 'kill', k: byId, v: e.id, w });
     cast(scores());
@@ -736,7 +736,7 @@ function useAbility(e, s, d, now) {
   else if (k === 'bubble') e.safeUntil = Math.max(e.safeUntil, now + 2000 * P);
   else if (k === 'frenzy') e.frenzyUntil = now + 5000 * P;
   else if (k === 'wave') explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 70 * P, radius: 6, noSelf: true });
-  else if (k === 'bomb') spawnProj(e, 3, [e.x + d[0] * 0.6, e.y + EYE + d[1] * 0.6 - 0.1, e.z + d[2] * 0.6], d, { ...WEAPONS[3], dmg: 150 * P, radius: 8, speed: 28, fuse: 1.6, crit: 0, leech: 0 });
+  else if (k === 'bomb') spawnProj(e, 3, [e.x + d[0] * 0.6, e.y + EYE + d[1] * 0.6 - 0.1, e.z + d[2] * 0.6], d, { ...WEAPONS[3], dmg: 150 * P, radius: 8, speed: 21, fuse: 1.6, crit: 0, leech: 0 }); // a lob, not a cannon
   cast({ t: 'abil', id: e.id, k, ms: k === 'frenzy' ? 5000 * P : k === 'bubble' ? 2000 * P : 0 });
   Powers.onAbility(G, mobApi, e, now);
 }
@@ -821,7 +821,7 @@ function tickRoom(now, dt) {
       }
     }
     if (G.navDirty && now - G.navDirty > 1200) { G.nav = new NavGrid(G.world); G.navDirty = 0; } // bots learn about new holes in walls
-    if (G.rogue || G.mode === 'horde') Powers.tick(G, mobApi, dt, now);
+    Powers.tick(G, mobApi, dt, now); // every round: fire and frost can also come from elite gremlins and giants in classic rounds
     if (G.rogue && live) letterTick(now); // also runs fire and frost from elite gremlins in classic horde rounds
     if (G.rogue && G.scoreDirty && now - (G.scoreAt || 0) > 1000) { G.scoreDirty = false; G.scoreAt = now; cast(scores()); }
     if (G.mode === 'horde') updateHorde(G, dt, now, live, mobApi);
@@ -998,6 +998,17 @@ function onMessage(ws, m) {
       const need = Math.floor(humans().length / 2) + 1;
       cast({ t: 'skipv', n: G.skips.size, need });
       if (G.skips.size >= need) { G.bossRes = 'skip'; endRound(); }
+      break;
+    }
+    case 'test': { // testing only (needs TEST_CMDS=1 on the server): set my build, or anyone's health and place, mid-round
+      if (!process.env.TEST_CMDS || !e.rg) return;
+      if (m.b) Object.assign(e.rg, m.b);
+      if (m.inv) e.inv = m.inv;
+      for (const [id, v] of Object.entries(m.set || {})) { const o = G.ents.get(Number(id)); if (o) Object.assign(o, v); }
+      if (m.clear) for (const o of G.mobs) if (o.name === 'a test gremlin') { o.alive = false; o.boomed = true; o.split = true; }
+      if (m.mob) { const T = m.mob; G.mobs.push({ mob: true, horde: 0, id: G.nextMob++, name: 'a test gremlin', x: T.x, y: T.y || 0, z: T.z, yaw: 0, r: 0.45, h: 1.15, aimY: 0.6, spd: 0, hp: T.hp || 100, maxHp: T.max || T.hp || 100, alive: true, safeUntil: 0, biteAt: T.bite ? 0 : 1e18, aff: T.aff || 0, big: T.aff ? 1 : 0, dmgK: 1, armor: T.armor || 1, hurtAt: 0, regenAcc: 0, small: false, split: false, boomed: false }); }
+      e.abilAt = [0, 0]; e.lastFire = 0; e.phoenixAt = 0; e.usedSecond = 0; e.souls = m.souls || 0; e.hitN = 0;
+      sendRg(e); cast(scores());
       break;
     }
     case 'abil': { // rogue-like: use the ability on Q (0) or E (1)

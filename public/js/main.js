@@ -631,9 +631,9 @@ const H = {
     else if (m.id !== S.id && A && volAt(o.x, o.y, o.z) > 0.25) UI.addFeed(`${esc(nameOf(m.id))} used ${A.icon} ${esc(A.name)}`);
   },
   // ---- powers: the server tells us what to draw ----
-  show(m) { S.show.clear(); for (const a of m.l) { S.show.set(a[0], { orbs: a[1], aura: a[2], souls: a[3], cls: a[4] }); const p = S.roster.get(a[0]);
+  show(m) { S.show.clear(); for (const a of m.l) { S.show.set(a[0], { orbs: a[1], aura: a[2], souls: a[3], cls: a[4], mul: a[5] || 100 }); const p = S.roster.get(a[0]);
       if (p) p.clsIcons = String(a[4] || '').split(',').filter(Boolean).map(c => { const k = c.replace('+', ''); return CLASSES[k] ? CLASSES[k].icon + (c.endsWith('+') ? '⬆️' : '') : ''; }).join(''); }
-    const mine = S.show.get(S.id); $('rgSoul').textContent = mine && mine.souls ? `🫙 ${mine.souls}` : ''; },
+    const mine = S.show.get(S.id); $('rgSoul').textContent = (mine && mine.souls ? `🫙 ${mine.souls} ` : '') + (mine && mine.mul > 100 ? `💥 +${mine.mul - 100}%` : ''); }, // 💥 = how much harder my guns hit right now
   zap(m) { // chain lightning: a jagged bolt through each point
     for (let i = 1; i < m.p.length; i++) {
       const a = m.p[0], b = m.p[i]; let px = a[0], py = a[1], pz = a[2];

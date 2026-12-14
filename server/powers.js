@@ -55,7 +55,7 @@ export function gunMul(e) {
 }
 export const soulCap = e => (8 + 4 * Math.max(0, lvl(e, 'soul') - 1)) * lv(e.rg, 'reaper', 1, 2, 3);
 // what everyone else needs to know to draw this Goober's powers
-export const showOf = e => e.rg ? [e.id, lvl(e, 'orbit'), lvl(e, 'static') ? r1(3 + lvl(e, 'static')) : 0, lvl(e, 'soul') ? (e.souls || 0) : 0, [(e.rg.cls || '') + (e.rg.clsUp ? '+' : ''), ...(e.rg.xcls || [])].filter(Boolean).join(',')] : [e.id, 0, 0, 0, ''];
+export const showOf = e => e.rg ? [e.id, lvl(e, 'orbit'), lvl(e, 'static') ? r1(3 + lvl(e, 'static')) : 0, lvl(e, 'soul') ? (e.souls || 0) : 0, [(e.rg.cls || '') + (e.rg.clsUp ? '+' : ''), ...(e.rg.xcls || [])].filter(Boolean).join(','), Math.round(gunMul(e) * 100)] : [e.id, 0, 0, 0, ''];
 export const showMsg = G => ({ t: 'show', l: [...G.ents.values()].map(showOf) });
 
 // e hit t with a gun for amt. Returns extra damage to add to this hit (Lucky Seven).
@@ -74,6 +74,7 @@ export function onHit(G, api, e, t, amt, now, w) {
       e.arcAt = now;
       const near = foesNear(G, e, t.x, mid(t), t.z, 10).filter(o => o !== t).sort((p, q) => Math.hypot(p.x - t.x, p.z - t.z) - Math.hypot(q.x - t.x, q.z - t.z)).slice(0, 3);
       if (near.length) { api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t)), r1(t.z)], ...near.map(o => [r1(o.x), r1(mid(o)), r1(o.z)])] }); for (const o of near) pdmg(G, api, e, o, 22 * bodyStats(b).dmg, now); }
+      else { api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t) + 7), r1(t.z)], [r1(t.x), r1(mid(t)), r1(t.z)]] }); extra += 11 * bodyStats(b).dmg; } // a lone target takes the bolt itself, at half strength
     }
   }
   if (!b.pows.length && !b.cls) return extra;
@@ -85,6 +86,9 @@ export function onHit(G, api, e, t, amt, now, w) {
     if (near.length) {
       api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t)), r1(t.z)], ...near.map(o => [r1(o.x), r1(mid(o)), r1(o.z)])] });
       for (const o of near) pdmg(G, api, e, o, (18 + 6 * (n - 1)) * mul(e, 'chain'), now);
+    } else { // nobody else to arc to: the bolt comes down on the target itself, at half strength (so the power is never a dud in a duel)
+      api.cast({ t: 'zap', p: [[r1(t.x), r1(mid(t) + 7), r1(t.z)], [r1(t.x), r1(mid(t)), r1(t.z)]] });
+      extra += (18 + 6 * (n - 1)) * mul(e, 'chain') * 0.5;
     }
   }
   if ((n = lvl(e, 'seven'))) {
@@ -157,7 +161,13 @@ export function tick(G, api, dt, now) {
     if (e.bot) track(G, api, e, now);
     let n;
     if (slow && (n = lvl(e, 'static'))) {
-      for (const t of foesNear(G, e, e.x, e.y + 0.9, e.z, 3 + n)) pdmg(G, api, e, t, (10 + 5 * (n - 1)) * 0.1 * mul(e, 'static'), now);
+      // Saved up and dealt a few points at a time. Dealing it in tenths of a second lost every bonus to rounding
+      // (25% more of 1 point is still 1 point), and let 1-point ticks ignore an Armoured gremlin's armour.
+      for (const t of foesNear(G, e, e.x, e.y + 0.9, e.z, 3 + n)) {
+        const acc = t.staticAcc || (t.staticAcc = {});
+        acc[e.id] = (acc[e.id] || 0) + (10 + 5 * (n - 1)) * 0.1 * mul(e, 'static');
+        if (acc[e.id] >= 4) { const a = acc[e.id]; acc[e.id] = 0; pdmg(G, api, e, t, a, now); }
+      }
     }
     if (slow && (n = lvl(e, 'orbit'))) { // same sum as the browser uses to draw them
       const a0 = now / 1000 * 2.4;
@@ -198,6 +208,8 @@ export function tick(G, api, dt, now) {
       for (const t of foesNear(G, by, p.x, p.y + 0.6, p.z, 1.5)) setBurn(G, api, by, t, p.dps, now);
     }
   }
+  // keep everyone's "gun damage bonus" readout fresh while anybody has a power that moves it about (speed, health, gold, bonks)
+  if (slow && now - (G.showAt || 0) > 450) for (const e of G.ents.values()) if (e.rg && (e.rg.myth === 'twin' || e.rg.pows.some(k => k === 'momentum' || k === 'berserk' || k === 'soul' || k === 'hoard') || e.rg.cls === 'reaper' || (e.rg.xcls || []).includes('reaper'))) { G.showDirty = true; break; }
   if (G.showDirty && now - (G.showAt || 0) > 300) { G.showDirty = false; G.showAt = now; api.cast(showMsg(G)); }
 }
 // what a rocket or grenade with special modifiers does when it goes off. Returns true if the normal explosion should be skipped.
