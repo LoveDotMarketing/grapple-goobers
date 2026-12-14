@@ -105,9 +105,15 @@ export function buildWorldMesh(map, world) {
   const ground = new THREE.Mesh(keep(new THREE.PlaneGeometry(size, size)), keep(new THREE.MeshLambertMaterial({ color: bed < 0 ? 0x3a3440 : T.road, map: gtex })));
   ground.rotation.x = -Math.PI / 2; ground.position.y = bed; ground.receiveShadow = true;
   group.add(ground);
-  const far = new THREE.Mesh(keep(new THREE.PlaneGeometry(3000, 3000)), keep(new THREE.MeshLambertMaterial({ color: new THREE.Color(T.grass).multiplyScalar(0.8) })));
-  far.rotation.x = -Math.PI / 2; far.position.y = -0.12;
-  group.add(far);
+  // the countryside around the map. On maps with an underground it is a frame AROUND the map, not one big sheet under it:
+  // a sheet just below the street covered every hole when seen from above (it is one-sided, so from below it vanished).
+  const farMat = keep(new THREE.MeshLambertMaterial({ color: new THREE.Color(T.grass).multiplyScalar(0.8) })), F = 1500, H = map.half;
+  const farPieces = bed < 0 ? [[-F, -F, F, -H], [-F, H, F, F], [-F, -H, -H, H], [H, -H, F, H]] : [[-F, -F, F, F]]; // [x0, z0, x1, z1]
+  for (const [x0, z0, x1, z1] of farPieces) {
+    const far = new THREE.Mesh(keep(new THREE.PlaneGeometry(x1 - x0, z1 - z0)), farMat);
+    far.rotation.x = -Math.PI / 2; far.position.set((x0 + x1) / 2, -0.12, (z0 + z1) / 2);
+    group.add(far);
+  }
 
   // trees and other round props
   const propMat = keep(new THREE.MeshLambertMaterial({ color: 0xffffff }));
