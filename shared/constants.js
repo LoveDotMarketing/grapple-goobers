@@ -36,11 +36,22 @@ export const MONSTERS = [
 ];
 export const MINI_SCALE = 0.2;
 
-// Horde gremlins: simple creatures that run at you and bite. r = half-width, h = height, spd = run speed, dmg = one bite.
+// Horde gremlins. r = half-width, h = height, spd = speed, dmg = damage of its attack, scale/color/dark = looks.
+// What makes each kind different:
+//   fly  = flies straight at you, over buildings        hop  = leaps at you, and up on to roofs
+//   boom = runs up, lights its fuse and explodes (boom = blast size in metres); also explodes when bonked
+//   spit = stops at a distance and spits slow blobs you can dodge
+// from = first wave it can appear in, share = how common it is next to the plain gremlin (10)
 export const HORDE = [
-  { key: 'grunt', name: 'Gremlin', r: 0.45, h: 1.15, hp: 40, spd: 5.4, dmg: 10, scale: 1, color: 0x7bd843, dark: 0x3f8f1f },
-  { key: 'brute', name: 'Big Gremlin', r: 0.85, h: 2.1, hp: 260, spd: 3.7, dmg: 26, scale: 1.85, color: 0xb04bd8, dark: 0x6a2391 },
+  { key: 'grunt', name: 'Gremlin', r: 0.45, h: 1.15, hp: 40, spd: 5.4, dmg: 10, scale: 1, color: 0x7bd843, dark: 0x3f8f1f, from: 1, share: 10 },
+  { key: 'brute', name: 'Big Gremlin', r: 0.85, h: 2.1, hp: 260, spd: 3.7, dmg: 26, scale: 1.85, color: 0xb04bd8, dark: 0x6a2391, from: 2, share: 0 },
+  { key: 'flyer', name: 'Bat Gremlin', r: 0.45, h: 0.95, hp: 24, spd: 6.6, dmg: 8, scale: 0.9, color: 0x4dabf7, dark: 0x1c5d99, from: 1, share: 3, fly: true },
+  { key: 'hopper', name: 'Hopper Gremlin', r: 0.45, h: 1.1, hp: 34, spd: 5, dmg: 14, scale: 0.95, color: 0xffa94d, dark: 0xc25e00, from: 1, share: 3, hop: true },
+  { key: 'boomer', name: 'Boomer Gremlin', r: 0.5, h: 1.25, hp: 45, spd: 6.2, dmg: 45, scale: 1.1, color: 0xff5a3c, dark: 0x8a1c0a, from: 2, share: 2, boom: 4.5 },
+  { key: 'spitter', name: 'Spitter Gremlin', r: 0.45, h: 1.2, hp: 30, spd: 4.6, dmg: 14, scale: 1, color: 0x38d9a9, dark: 0x0b7a5c, from: 2, share: 2, spit: true },
 ];
+// spit blobs: speed, how hard they drop, how long they last (seconds)
+export const SPIT = { speed: 13, grav: 5, life: 4 };
 
 export const PART_COUNT = 12; // how many heads / torsos / legs exist
 export const MAX_HP = 100;

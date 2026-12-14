@@ -71,10 +71,17 @@ Boosts: 👟 Zoomies (run fast), 🦘 Mega Jump, 🎈 Moon Mode (low gravity) - 
 ## Horde rounds
 
 Turn on **Horde rounds** in the lobby (every other round, or every round). Everyone - bots too - is on one
-team against waves of gremlins. Gremlins have no guns: they run at the nearest Goober and bite. Each wave is
-bigger and tougher than the last, and from wave 2 a few Big Gremlins join in. At most 40 are on the map at
-once. Every gremlin you bonk counts as a bonk, and the most bonks wins the round. Gremlins cannot climb, so
-high ground is safe (for now).
+team against waves of gremlins. Each wave is bigger and tougher than the last, and at most 40 gremlins are on
+the map at once. Every gremlin you bonk counts as a bonk, and the most bonks wins the round.
+
+| Gremlin | What it does |
+| --- | --- |
+| 🟢 Gremlin | Runs at the nearest Goober and bites. |
+| 🟣 Big Gremlin | Slow and tough with a big bite. From wave 2. |
+| 🔵 Bat Gremlin | Flies straight at you, over buildings. Weak, but high ground will not save you. |
+| 🟠 Hopper Gremlin | Leaps at you, and up on to roofs. |
+| 🔴 Boomer Gremlin | Runs up, lights its fuse (it blinks and whistles) and explodes. Bonk it early and it blows up the gremlins around it instead. From wave 2. |
+| 🟦 Spitter Gremlin | Stops at a distance and spits slow blobs you can dodge. From wave 2. |
 
 ## Monster rounds
 

@@ -95,7 +95,7 @@ export function hurtMob(G, m, byId, amt, w, api) {
   if (by && !m.mini) by.dmg += amt;
   api.cast({ t: 'dmg', to: m.id, by: byId, a: amt, hp: m.hp });
   if (m.hp > 0) return;
-  m.alive = false; m.laser = 0; m.tgt = null;
+  m.alive = false; m.laser = 0; m.tgt = null; m.killer = byId;
   api.cast({ t: 'mdead', id: m.id, by: byId, w });
   if (horde) { if (by) { by.kills++; by.total++; G.scoreDirty = true; } } // a gremlin counts as a bonk
   else if (m.mini) {

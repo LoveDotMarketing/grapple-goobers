@@ -1,7 +1,7 @@
 // Grapple Goobers - browser game client.
 import * as THREE from 'three';
 import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE, DUCK_H, DUCK_EYE } from '/shared/physics.js';
-import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE, HORDE } from '/shared/constants.js';
+import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE, HORDE, SPIT } from '/shared/constants.js';
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { HordeView } from './horde.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE, setDetail } from './character.js';
@@ -75,14 +75,14 @@ const S = {
   stepOff: 0, kick: 0, shake: 0, fov: 80, deathAt: null, respawnAt: 0, lastCount: -1, lastSec: -1,
   canVote: false, voted: false, scoresShown: false, lastSend: 0, frameNo: 0, last: false,
   // monster rounds: mode is 'pvp' or 'boss', fx is this round's twist ('bonus' or 'minis')
-  dip: 0, mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
+  dip: 0, mode: 'pvp', fx: null, mobs: new Map(), mobNames: new Map(), spits: new Map(), skipN: 0, skipNeed: 0, skipped: false, bossHud: '',
 };
 const me = {
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: false, grapple: null, grappleT: 0, yaw: 0, pitch: 0,
   hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0], nextFire: 0, burstLeft: 0, burstAt: 0, grappleReady: 0, gHeld: false, jumpHeld: false, safe: false, duck: false, sliding: false, wallT: 0, duckK: 0,
 };
 const K = {}, mouse = { l: false, r: false };
-window.__gg = { S, me, K, mouse }; // handy for debugging in the browser console
+window.__gg = { S, me, K, mouse, hordeView }; // handy for debugging in the browser console
 
 const send = o => { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); };
 const r2 = v => Math.round(v * 100) / 100;
@@ -262,28 +262,40 @@ function syncHorde(list, hw) {
     let o = S.mobs.get(a[0]);
     if (!o) {
       const T = HORDE[a[1]] || HORDE[0];
-      o = { isMob: true, horde: true, type: a[1], id: a[0], x: a[2], z: a[3], y: S.world.groundH(a[2], a[3]), yaw: a[4], r: T.r, h: T.h, hp: a[5], flash: 0, phase: Math.random() * 6, pop: 0.2 };
+      o = { isMob: true, horde: true, type: a[1], id: a[0], x: a[2], y: a[3], z: a[4], yaw: a[5], r: T.r, h: T.h, hp: a[6], flash: 0, phase: Math.random() * 6, pop: 0.2, st: 0 };
       S.mobs.set(o.id, o); S.mobNames.set(o.id, 'a ' + T.name);
     }
-    o.tx = a[2]; o.tz = a[3]; o.tyaw = a[4]; o.hp = a[5];
+    o.tx = a[2]; o.ty = a[3]; o.tz = a[4]; o.tyaw = a[5]; o.hp = a[6];
+    if (a[7] === 1 && o.st !== 1) sfx.fuse(volAt(o.x, o.y, o.z)); // a boomer just lit its fuse: run!
+    o.st = a[7];
   }
   for (const o of [...S.mobs.values()]) if (o.horde && !seen.has(o.id)) S.mobs.delete(o.id);
   if (hw) S.hw = hw;
 }
 function updateHorde(dt, t) {
-  if (S.phase !== 'playing' || S.mode !== 'horde') { hordeView.clear(); return; }
+  if (S.phase !== 'playing' || S.mode !== 'horde') { hordeView.clear(); if (S.spits.size) clearSpits(); return; }
   const k = Math.min(1, dt * 9), list = [];
   for (const o of S.mobs.values()) {
     if (!o.horde) continue;
     const px = o.x, pz = o.z;
-    o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.yaw += angDiff(o.yaw, o.tyaw) * k;
-    o.y = S.world.groundH(o.x, o.z);
+    o.x += (o.tx - o.x) * k; o.y += (o.ty - o.y) * k; o.z += (o.tz - o.z) * k; o.yaw += angDiff(o.yaw, o.tyaw) * k;
     o.phase += Math.hypot(o.x - px, o.z - pz) * 2.6 + dt * 1.5;
     o.flash = Math.max(0, o.flash - dt * 6); o.pop = Math.min(1, o.pop + dt * 3);
     list.push(o);
   }
   hordeView.draw(list, t);
+  // spit blobs fly on their own between the server's messages
+  for (const s of S.spits.values()) {
+    s.t += dt; s.vy -= SPIT.grav * dt;
+    s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+    s.mesh.position.set(s.x, s.y, s.z); s.mesh.scale.setScalar(1 + Math.sin(t * 20 + s.id) * 0.15);
+    if (s.t > SPIT.life + 0.5) removeSpit(s);
+    else if (Math.random() < dt * 14) fx.spark(s.x, s.y, s.z, 0, 0.5, 0, 0.35, 0.1, 1, 0x38d9a9);
+  }
 }
+const SPIT_GEO = new THREE.SphereGeometry(0.22, 10, 8), SPIT_MAT = new THREE.MeshBasicMaterial({ color: 0x5cf2c0 });
+function removeSpit(s) { scene.remove(s.mesh); S.spits.delete(s.id); }
+function clearSpits() { for (const s of [...S.spits.values()]) removeSpit(s); }
 function removeMob(o) {
   if (o.horde) { S.mobs.delete(o.id); return; }
   scene.remove(o.g, o.beams[0], o.beams[1]);
@@ -367,7 +379,7 @@ function startRound(m) {
   $('roundInfo').textContent = `Round ${m.n} of ${m.of}`;
   $('mapName').textContent = `${m.map.name}${m.saved ? ' 💾' : ''} · ${m.map.theme.name}`;
   S.mode = m.mode || 'pvp'; S.fx = m.fx || null; S.skipN = 0; S.skipNeed = 0; S.skipped = false; S.bossHud = '';
-  clearMobs(); S.mobNames.clear();
+  clearMobs(); clearSpits(); S.mobNames.clear();
   const boss = S.mode === 'boss', B = MONSTERS[m.boss] || MONSTERS[0];
   const horde = S.mode === 'horde'; S.hw = [0, 0, 0]; S.hordeHud = '';
   UI.show('boss', boss || horde); $('hud').classList.toggle('bossOn', boss || horde);
@@ -488,6 +500,24 @@ const H = {
     }
     removeMob(o);
   },
+  hboom(m) { // a boomer gremlin went off
+    fx.boom(m.x, m.y, m.z, m.r * 0.85, 0xff5a3c);
+    sfx.boom(Math.max(0.08, volAt(m.x, m.y, m.z)));
+    if (me.alive) {
+      const dx = me.x - m.x, dy = me.y + 0.9 - m.y, dz = me.z - m.z, d = Math.hypot(dx, dy, dz), R = m.r * 1.2;
+      if (d < R) { const k = 1 - d / R, inv = 1 / (d || 1); me.vx += dx * inv * k * 12; me.vy += dy * inv * k * 12 + k * 4; me.vz += dz * inv * k * 12; me.onGround = false; S.shake = Math.min(1, S.shake + k); }
+    }
+  },
+  spit(m) {
+    if (S.mode !== 'horde' || S.spits.size > 80) return;
+    const mesh = new THREE.Mesh(SPIT_GEO, SPIT_MAT); mesh.position.set(m.o[0], m.o[1], m.o[2]); scene.add(mesh);
+    S.spits.set(m.id, { id: m.id, x: m.o[0], y: m.o[1], z: m.o[2], vx: m.v[0], vy: m.v[1], vz: m.v[2], t: 0, mesh });
+    sfx.spit(volAt(m.o[0], m.o[1], m.o[2]));
+  },
+  splat(m) {
+    const s = S.spits.get(m.id); if (s) removeSpit(s);
+    fx.burst(m.x, m.y, m.z, 8, [0x5cf2c0, 0x38d9a9, 0xffffff], 4, 0.5, 0.1);
+  },
   wave(m) { S.hw = [m.n, m.total, m.total]; UI.announce(`Wave ${m.n}`, `${m.total} gremlins incoming!`, 2200); sfx.beep(); },
   skipv(m) { S.skipN = m.n; S.skipNeed = m.need; },
   bust(m) { // an explosion smashed some bits of the map
@@ -504,7 +534,7 @@ const H = {
     if (n) sfx.crumble(Math.max(0.1, volAt(x, y, z)));
   },
   kill(m) {
-    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : '⚡'; // ⚡ = laser eyes, 🦷 = gremlin bite
+    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : m.w === -3 ? '💦' : m.w === -4 ? '🧨' : '⚡'; // ⚡ laser eyes, 🦷 bite, 💦 spit, 🧨 boomer
     UI.addFeed(m.k === m.v ? `${esc(nameOf(m.v))} bonked themselves 🤦` : `<b>${esc(nameOf(m.k))}</b> ${icon} ${esc(nameOf(m.v))}`);
     if (m.v === S.id) die(m.k, m.w);
     else {

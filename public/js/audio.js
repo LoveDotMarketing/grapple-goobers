@@ -39,6 +39,8 @@ export const sfx = {
   boom(v = 1) { noise(0.8, 0.95 * v, 1400, 50); tone('sine', 95, 28, 0.55, 0.7 * v); },
   grapple() { tone('triangle', 280, 1300, 0.13, 0.3); noise(0.1, 0.12, 6000, 2000); },
   nope() { tone('square', 180, 120, 0.1, 0.12); },
+  fuse(v = 1) { tone('square', 900, 2200, 0.65, 0.16 * v); noise(0.65, 0.12 * v, 6000, 3000); },
+  spit(v = 1) { tone('sine', 520, 160, 0.14, 0.3 * v); noise(0.08, 0.15 * v, 1500, 500); },
   wallJump() { tone('sine', 420, 760, 0.1, 0.16); noise(0.07, 0.2, 2500, 600); },
   slide() { noise(0.5, 0.3, 1800, 300); tone('sawtooth', 110, 70, 0.3, 0.06); },
   jump() { tone('sine', 300, 520, 0.09, 0.1); },

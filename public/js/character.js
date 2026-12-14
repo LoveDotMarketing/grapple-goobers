@@ -206,19 +206,34 @@ export function animateCharacter(ud, sp, ph, t, pitch) {
   ud.head.rotation.x = pitch * 0.5;
 }
 
-// A horde gremlin: round body, big eyes, teeth, horns and pointy ears. T = an entry of HORDE (for its colours).
+// A horde gremlin: round body, big eyes, teeth, horns and pointy ears. T = an entry of HORDE (for its colours and kind).
+// Each kind gets its own twist: bats have wings, hoppers big springy legs, boomers a fuse, spitters a long snout.
 // Returns the fused shapes ({ body, outline }) so a whole crowd can be drawn at once.
 export function gremlinGeo(T) {
-  const g = new THREE.Group();
-  add(g, sph(0.4), T.color, 0, 0.52, 0, { s: [1, 1.05, 0.95] });
+  const g = new THREE.Group(), fly = T.fly, feetY = fly ? 0.22 : 0;
+  add(g, sph(0.4), T.color, 0, 0.52, 0, { s: T.boom ? [1.12, 1.12, 1.12] : [1, 1.05, 0.95] });
   eyes(g, 0.68, -0.31, 0.15, 0.1);
-  add(g, box(0.36, 0.08, 0.05), 0x2b1b4b, 0, 0.4, -0.36);
+  if (T.spit) { // a tube of a mouth, always ready to spit
+    add(g, cyl(0.12, 0.16, 0.34, 10), T.dark, 0, 0.42, -0.48, { r: [PI / 2, 0, 0] });
+    add(g, cyl(0.09, 0.09, 0.02, 10), 0x2b1b4b, 0, 0.42, -0.655, { r: [PI / 2, 0, 0] });
+  } else add(g, box(0.36, 0.08, 0.05), 0x2b1b4b, 0, 0.4, -0.36);
+  if (T.boom) { // a fuse and a spark on top
+    add(g, cyl(0.03, 0.03, 0.3, 6), 0x343a40, 0, 1.08, 0, { r: [0, 0, 0.3] });
+    add(g, sph(0.07), 0xffe066, -0.05, 1.24, 0);
+    for (const y of [0.34, 0.7]) add(g, tor(0.4, 0.035), T.dark, 0, y, 0, { r: [PI / 2, 0, 0] });
+  }
   for (const s of [-1, 1]) {
-    add(g, cone(0.04, 0.1, 4), 0xffffff, s * 0.1, 0.4, -0.39, { r: [PI, 0, 0] });        // teeth
-    add(g, cone(0.07, 0.26, 6), T.dark, s * 0.2, 0.98, 0, { r: [0, 0, -s * 0.45] });      // horns
-    add(g, cone(0.1, 0.32, 4), T.color, s * 0.44, 0.66, 0.02, { r: [0, 0, -s * 1.25] });  // ears
-    add(g, box(0.1, 0.1, 0.32), T.dark, s * 0.38, 0.46, -0.2);                             // grabby arms
-    add(g, box(0.18, 0.12, 0.3), T.dark, s * 0.17, 0.06, -0.05);                           // feet
+    if (!T.spit) add(g, cone(0.04, 0.1, 4), 0xffffff, s * 0.1, 0.4, -0.39, { r: [PI, 0, 0] });      // teeth
+    if (!T.boom) add(g, cone(0.07, 0.26, 6), T.dark, s * 0.2, 0.98, 0, { r: [0, 0, -s * 0.45] });   // horns
+    add(g, cone(0.1, 0.32, 4), T.color, s * 0.44, 0.66, 0.02, { r: [0, 0, -s * 1.25] });             // ears
+    if (fly) { // wings
+      add(g, box(0.62, 0.04, 0.4), T.dark, s * 0.66, 0.66, 0.08, { r: [0, 0, s * 0.35] });
+      add(g, box(0.36, 0.04, 0.26), T.color, s * 1.02, 0.84, 0.1, { r: [0, 0, s * 0.7] });
+    } else add(g, box(0.1, 0.1, 0.32), T.dark, s * 0.38, 0.46, -0.2);                                // grabby arms
+    if (T.hop) { // big springy legs
+      add(g, box(0.14, 0.3, 0.16), T.dark, s * 0.24, 0.2, 0.14, { r: [0.6, 0, 0] });
+      add(g, box(0.2, 0.1, 0.46), T.dark, s * 0.24, 0.05, -0.08);
+    } else add(g, box(0.18, 0.12, fly ? 0.18 : 0.3), T.dark, s * 0.17, 0.06 + feetY, -0.05);        // feet
   }
   bake(g, 'gremlin' + T.key);
   return { body: g.children.find(c => c.userData.baked === 1).geometry, outline: g.children.find(c => c.userData.baked === 2).geometry };
