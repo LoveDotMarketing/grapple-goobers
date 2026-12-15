@@ -209,7 +209,7 @@ export function tickElements(G, now, api) {
     if (c.W > 0) c.W = Math.max(0, c.W - RATE.waterDry * wx.dry * dt);
     if (wx.snow && c.W > 0 && !c.nat && c.F < 5) { const f = Math.min(c.W, RATE.snowFreeze * dt); c.W -= f; c.I = Math.min(100, c.I + f); } // a blizzard freezes puddles
     if (c.F > 0) {
-      if (now >= c.fuelAt) { c.fuelAt = now + 1500; c.fuel = W.boxesIn(c.x - CELL / 2, c.y - 0.4, c.z - CELL / 2, c.x + CELL / 2, c.y + 2.2, c.z + CELL / 2).map(s => W.idx[s]).filter(i => (B[i].f & F_WOOD) && !(B[i].f & F_GONE)); }
+      if (now >= c.fuelAt) { c.fuelAt = now + 1200 + Math.random() * 600; c.fuel = W.boxesIn(c.x - CELL / 2, c.y - 0.4, c.z - CELL / 2, c.x + CELL / 2, c.y + 2.2, c.z + CELL / 2).map(s => W.idx[s]).filter(i => (B[i].f & F_WOOD) && !(B[i].f & F_GONE)); }
       const fuel = c.fuel && c.fuel.filter(i => !(B[i].f & F_GONE));
       if (fuel && fuel.length) { // wood: keeps burning, spreads, and burns away
         c.F = Math.min(100, c.F + RATE.fireFuel * dt);
@@ -227,9 +227,15 @@ export function tickElements(G, now, api) {
     }
     // ---- water runs downhill (into craters, holes and tunnels) and spreads out when deep ----
     if (c.W > 22 && !c.nat) {
-      let low = null, lf = c.y - 0.35;
-      for (const [dx, dz] of nb) { const x = c.px + dx * CELL, z = c.pz + dz * CELL, f = W.floorAt(x, c.y + 0.6, z); if (f < lf) { lf = f; low = [x, z]; } }
-      if (low) { const m = c.W * RATE.flow; c.W -= m; addWater(G, low[0], lf + 0.3, low[1], m); }
+      // where it runs to (the lowest neighbour) is worked out once every 1.5 s, not every tick: in a long Rainstorm there are
+      // over a thousand wet squares and checking all four sides of each, four times a second, made the server stutter
+      if (now >= (c.lowAt || 0)) {
+        c.lowAt = now + 1200 + Math.random() * 600; c.low = null; // (spread out, so squares do not all re-check in the same tick)
+        let lf = c.y - 0.35;
+        for (const [dx, dz] of nb) { const x = c.px + dx * CELL, z = c.pz + dz * CELL, f = W.floorAt(x, c.y + 0.6, z); if (f < lf) { lf = f; c.low = [x, z, f]; } }
+      }
+      const low = c.low;
+      if (low) { const m = c.W * RATE.flow; c.W -= m; addWater(G, low[0], low[2] + 0.3, low[1], m); }
       else if (c.W > 70) { const [dx, dz] = nb[Math.floor(Math.random() * 4)]; const m = c.W * 0.12; c.W -= m; addWater(G, c.px + dx * CELL, c.y + 0.5, c.pz + dz * CELL, m); }
     }
     c.F = Math.max(0, c.F); c.W = Math.max(0, c.W); c.I = Math.max(0, c.I);

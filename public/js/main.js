@@ -142,7 +142,7 @@ function connect(name) {
   ws.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     const h = H[m.t];
-    if (h) h(m);
+    if (h) try { h(m); } catch (err) { console.error('message', m.t, err); } // one bad message must not break the rest
   };
   ws.onclose = () => {
     if (S.id || S.phase === 'rooms') { exitLock(); UI.show('pause', false); UI.show('lost'); }

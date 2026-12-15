@@ -369,7 +369,7 @@ function nextRound() {
   const now = Date.now();
   G.warmUntil = now + 4000; G.endsAt = G.warmUntil + s.minutes * 60000;
   G.phase = 'playing';
-  for (const e of G.ents.values()) { e.alive = false; e.kills = 0; e.deaths = 0; e.dmg = 0; e.rs = 0; e.usedSecond = 0; e.abilAt = [0, 0]; }
+  for (const e of G.ents.values()) { e.ramHit = {}; e.knockAt = 0; e.alive = false; e.kills = 0; e.deaths = 0; e.dmg = 0; e.rs = 0; e.usedSecond = 0; e.abilAt = [0, 0]; }
   for (const e of G.ents.values()) { resetForSpawn(e); placeAtSpawn(e); e.safeUntil = G.warmUntil + 1500; }
   if (G.mode === 'boss') {
     const b = spawnBoss(G); G.bossName = b.name;
@@ -1070,6 +1070,17 @@ function tick() {
     if (TICK_LOG) { const ms = performance.now() - t0; room.tickMax = Math.max(room.tickMax || 0, ms); room.tickSum = (room.tickSum || 0) + ms; room.tickN = (room.tickN || 0) + 1; if (room.tickN % 150 === 0) { console.log(`tick avg ${(room.tickSum / room.tickN).toFixed(2)} ms, worst ${room.tickMax.toFixed(1)} ms, boxes ${room.map ? room.map.boxes.length : 0}`); room.tickMax = 0; } }
   }
 }
+// Run one part of a room's update. If it throws, the error is logged (at most every 10 s per part) and the rest of the
+// update still runs - above all the check that ends the round. (One part failing every tick used to stop the whole
+// update before it got that far, so the round could never end.)
+const partErrAt = {};
+const TEST_BREAK = process.env.TEST_BREAK || ''; // testing only: make this part throw every tick, to prove the round still ends
+function part(name, fn) {
+  try { if (name === TEST_BREAK) throw new Error('test break'); fn(); } catch (err) {
+    const now = Date.now();
+    if (now - (partErrAt[name] || 0) > 10000) { partErrAt[name] = now; console.error(`error in ${name} (round ${G.round}, ${G.mode}):`, err && err.stack ? err.stack.split('\n').slice(0, 5).join(' | ') : err); }
+  }
+}
 function tickRoom(now, dt) {
   if (G.phase === 'playing') {
     const live = now >= G.warmUntil;
@@ -1083,12 +1094,12 @@ function tickRoom(now, dt) {
         if (e.rgDirty && now - (e.rgAt || 0) > 400) { e.rgAt = now; sendRg(e); }
       }
     }
-    if (G.elem && live) Hz.tickHazards(G, now, elemApi); // weather, gushing hydrants, hazards set off by blasts
-    if (G.elem) Elem.tickElements(G, now, elemApi); // fire, water and ice (a few times a second)
-    flushDestruct(G, now, destructApi); // send what got broken this tick, land what has been falling
-    navTick(G); // bots and gremlins learn about new holes (only where something changed, a few tiles a tick)
-    Powers.tick(G, mobApi, dt, now); // every round: fire and frost can also come from elite gremlins and giants in classic rounds
-    if (G.rogue && live) letterTick(now); // also runs fire and frost from elite gremlins in classic horde rounds
+    if (G.elem && live) part('hazards', () => Hz.tickHazards(G, now, elemApi)); // weather, gushing hydrants, hazards set off by blasts
+    if (G.elem) part('elements', () => Elem.tickElements(G, now, elemApi)); // fire, water and ice (a few times a second)
+    part('destruct', () => flushDestruct(G, now, destructApi)); // send what got broken this tick, land what has been falling
+    part('nav', () => navTick(G)); // bots and gremlins learn about new holes (only where something changed, a few tiles a tick)
+    part('powers', () => Powers.tick(G, mobApi, dt, now)); // every round: fire and frost can also come from elite gremlins and giants in classic rounds
+    if (G.rogue && live) part('letters', () => letterTick(now)); // also runs fire and frost from elite gremlins in classic horde rounds
     if (G.rogue && G.scoreDirty && now - (G.scoreAt || 0) > 1000) { G.scoreDirty = false; G.scoreAt = now; cast(scores()); }
     for (const e of G.ents.values()) { // how fast everyone is moving (gremlins and giants aim where you are going)
       if (!e.alive || !(dt > 0)) { e.hpx = e.x; e.hpz = e.z; continue; }
@@ -1097,14 +1108,14 @@ function tickRoom(now, dt) {
       if (Math.abs(e.hvx) > 40 || Math.abs(e.hvz) > 40) e.hvx = e.hvz = 0; // a teleport (respawn, Blink), not speed
       e.hpx = e.x; e.hpz = e.z;
     }
-    if (live) ramTick(now); // Goobers going fast enough ram what they run into
-    if (G.horde && (G.mode === 'horde' || G.ffa)) updateHorde(G, dt, now, live, mobApi); // the rogue-like final has the horde too
-    if (G.mode !== 'horde' && G.mobs.length) updateMobs(G, dt, now, live, mobApi);
+    if (live) part('ram', () => ramTick(now)); // Goobers going fast enough ram what they run into
+    if (G.horde && (G.mode === 'horde' || G.ffa)) part('horde', () => updateHorde(G, dt, now, live, mobApi)); // the rogue-like final has the horde too
+    if (G.mode !== 'horde' && G.mobs.length) part('monsters', () => updateMobs(G, dt, now, live, mobApi));
     if (G.mode === 'boss' && now - (G.scoreAt || 0) > 2000) { G.scoreAt = now; cast(scores()); } // keep the monster-damage scoreboard fresh
-    stepProjs(dt);
-    doPickups(now);
+    part('projectiles', () => stepProjs(dt));
+    part('pickups', () => doPickups(now));
     G.snapAcc += dt;
-    if (G.snapAcc >= 0.05) {
+    if (G.snapAcc >= 0.05) part('snapshot', () => {
       G.snapAcc = 0;
       const p = [];
       for (const e of G.ents.values()) {
@@ -1120,8 +1131,8 @@ function tickRoom(now, dt) {
         G.horde.snap ^= 1;
         cast(G.horde.snap ? { t: 's', p, m: mobSnap(G), ...hordeSnap(G) } : { t: 's', p, m: mobSnap(G) });
       } else cast(G.mobs.length ? { t: 's', p, m: mobSnap(G) } : { t: 's', p });
-    }
-    saneTick(now); // anything with a broken position is put somewhere sane (and logged, so the cause can be found)
+    });
+    part('sanity', () => saneTick(now)); // anything with a broken position is put somewhere sane (and logged, so the cause can be found)
     if (now >= G.endsAt) endRound();
   } else if (G.phase === 'vote') {
     if (now >= G.phaseUntil) finishVote();
