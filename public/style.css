@@ -143,7 +143,7 @@ table.sc tr.win td:first-child::after { content: " 👑"; }
 #hpFill { height: 100%; width: 100%; background: linear-gradient(#7dff8a, #2fbf4a); transition: width .15s; }
 #hpFill.low { background: linear-gradient(#ff9a9a, #e03131); }
 #grap { position: absolute; left: 18px; bottom: 62px; display: flex; align-items: center; gap: 10px; font-size: 22px; }
-#grap .bar { width: 120px; height: 14px; } #grapFill { height: 100%; width: 100%; background: var(--yellow); }
+#grap .bar { width: 120px; height: 14px; } #grapMode { font-size: 12px; margin-left: 6px; letter-spacing: 1px; opacity: 0.9; } #grapFill { height: 100%; width: 100%; background: var(--yellow); }
 #boosts { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 10px; }
 .boost { background: rgba(43, 27, 75, .7); border: 3px solid var(--ink); border-radius: 14px; padding: 2px 12px; font-size: 20px; }
 .boost i { display: block; height: 5px; border-radius: 3px; background: var(--yellow); margin-bottom: 3px; }

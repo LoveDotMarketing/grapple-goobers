@@ -346,7 +346,7 @@ function think(b, G, now, live) {
       const h = W.raycast(b.x, b.y + EYE, b.z, dx / d, dy / d, dz / d, 60);
       if (h && h.t > 7) {
         b.grapple = { x: h.x, y: h.y, z: h.z }; b.grappleT = 0;
-        ai.grappleEnd = now + 1400 + Math.random() * 2000; ai.nextGrapple = now + 3500 + Math.random() * 4000; // (the rope swings rather than zips, so hang on a little longer)
+        ai.grappleEnd = now + 900 + Math.random() * 1500; ai.nextGrapple = now + 3500 + Math.random() * 4000;
       } else ai.nextGrapple = now + 700;
     }
   }

@@ -10,10 +10,12 @@ export const WALL_PUSH = 8, WALL_UP = 9.5, WALL_CD = 0.45, WALL_REACH = 0.32;
 export const ICE_GRIP = 1.4; // how quickly you can change speed on ice (on ground it is 12)
 export const SMASH_FALL = 20; // falling at least this fast (or 1.3 x your smash speed, if more) crashes through a roof or floor
 export const MAX_SPEED = 120; // nobody ever moves faster than this (m/s)
-// the grapple rope: gravity on the rope (share of normal), how fast it reels in while held (m/s), how hard it pulls you
-// towards the hook (m/s per s), how much WASD pumps the swing (m/s per s) up to what speed, the fastest it draws you in
-// to its length, and how quickly a swing settles once you are close to the hook (so you end up hanging there)
-export const ROPE = { grav: 0.6, reel: 8, pull: 8, pump: 8, pumpMax: 20, snap: 10, near: 4, settle: 2.5 };
+// the grapple rope. Swinging: gravity (share of normal), reel-in speed (m/s), pull towards the hook (m/s per s), WASD pump
+// (m/s per s) up to what speed, the fastest it draws you in to its length, how quickly a swing settles near the hook.
+// Zipping: how much lighter gravity gets, how fast you reach zip speed (per s), how fast sideways speed bleeds off (per s),
+// and the look angle (cosine to the hook) where zipping starts (lookOff) and is full (lookOn).
+export const ROPE = { grav: 0.6, reel: 8, pull: 8, pump: 8, pumpMax: 20, snap: 10, near: 4, settle: 2.5,
+  zipGrav: 0.6, zipRate: 5, zipSide: 1.5, lookOff: 0.45, lookOn: 0.85 };
 const EPS = 0.001;
 
 // Box flags (map.boxes[i].f): 1 = decoration (no collision), 2 = glows (unlit), 4 = gone (blown up),
@@ -286,24 +288,34 @@ export function stepPlayer(w, p, inp, dt) {
     else if (d < 1.4) {
       if (inp.hang) { p.vx = p.vy = p.vz = 0; } else p.grapple = null;
     } else {
-      // A ROPE: gravity pulls you down (lighter than normal), the rope stops you going further than its length but lets
-      // you swing freely around the hook (round corners and pillars), WASD pumps the swing, and while you hold on the rope
-      // slowly reels in with a light pull towards the hook. Letting go keeps every bit of the swing's speed.
-      const zip = inp.zip || 1;
-      if (p.ropeG !== g) { p.ropeG = g; p.ropeL = d; if (p.onGround && dy > 2) { p.vy = Math.max(p.vy, 6); p.onGround = false; } } // just hooked on: the rope is as long as the distance (and from the ground it hops you up into the swing)
-      p.ropeL = Math.max(1.2, Math.min(p.ropeL, d) - ROPE.reel * zip * dt);
-      const ux = dx / d, uy = dy / d, uz = dz / d; // towards the hook
-      p.vy -= GRAV * ROPE.grav * (inp.grav || 1) * dt;
-      if (p.vx * inp.wx + p.vz * inp.wz < ROPE.pumpMax) { p.vx += inp.wx * ROPE.pump * dt; p.vz += inp.wz * ROPE.pump * dt; } // pumping helps, but cannot spin you up forever
-      p.vx += ux * ROPE.pull * zip * dt; p.vy += uy * ROPE.pull * zip * dt; p.vz += uz * ROPE.pull * zip * dt;
+      // A ROPE THAT CAN ZIP. How much it zips is up to you: looking at the hook (or a bot, or no look given) = ZIP, which
+      // drives you along the rope at full grapple speed like a zip line; looking away from it, or holding crouch = SWING,
+      // where gravity and the rope's length do the work and WASD pumps it. Anything in between mixes the two, so you can
+      // zip in, turn your head to curve round a corner, and let go with all the speed. The rope never gets longer.
+      const zip = inp.zip || 1, ux = dx / d, uy = dy / d, uz = dz / d; // towards the hook
+      let z = 1;
+      if (inp.slack) z = 0;
+      else if (inp.look) { const dot = inp.look.x * ux + inp.look.y * uy + inp.look.z * uz; z = Math.max(0, Math.min(1, (dot - ROPE.lookOff) / (ROPE.lookOn - ROPE.lookOff))); }
+      p.ropeZ = z;
+      if (p.ropeG !== g) { p.ropeG = g; p.ropeL = d; if (p.onGround && dy > 2) { p.vy = Math.max(p.vy, 6); p.onGround = false; } } // just hooked on (from the ground: a hop up into it)
+      p.ropeL = Math.max(1.2, Math.min(p.ropeL, d) - ROPE.reel * zip * (1 - z) * dt); // swinging: it slowly reels in
+      p.vy -= GRAV * ROPE.grav * (1 - ROPE.zipGrav * z) * (inp.grav || 1) * dt; // lighter still while zipping
+      if (p.vx * inp.wx + p.vz * inp.wz < ROPE.pumpMax) { p.vx += inp.wx * ROPE.pump * dt; p.vz += inp.wz * ROPE.pump * dt; } // WASD pumps / steers
+      const vr = p.vx * ux + p.vy * uy + p.vz * uz; // speed along the rope (+ = towards the hook)
+      if (z > 0) { // zip: speed along the rope heads for full grapple speed, sideways speed bleeds off a little
+        const want = Math.min(ZIP * zip, 6 + d * 6), k = Math.min(1, ROPE.zipRate * z * dt), add = (want - vr) * k;
+        if (add > 0) { p.vx += ux * add; p.vy += uy * add; p.vz += uz * add; }
+        const side = Math.min(1, ROPE.zipSide * z * dt), vr2 = p.vx * ux + p.vy * uy + p.vz * uz;
+        p.vx -= (p.vx - ux * vr2) * side; p.vy -= (p.vy - uy * vr2) * side; p.vz -= (p.vz - uz * vr2) * side;
+      } else { p.vx += ux * ROPE.pull * zip * dt; p.vy += uy * ROPE.pull * zip * dt; p.vz += uz * ROPE.pull * zip * dt; }
       const toward = p.vx * ux + p.vy * uy + p.vz * uz;
       if (d >= p.ropeL - 0.02 && toward < 0) { p.vx -= ux * toward; p.vy -= uy * toward; p.vz -= uz * toward; } // taut: no moving away, only round
-      if (d > p.ropeL) { // reeled in: drawn up to the new length (as a speed towards the hook, not an extra kick every frame)
+      if (d > p.ropeL) { // reeled in: drawn up to the new length
         const want = Math.min(ROPE.snap * zip, (d - p.ropeL) * 6), now2 = p.vx * ux + p.vy * uy + p.vz * uz;
         if (now2 < want) { p.vx += ux * (want - now2); p.vy += uy * (want - now2); p.vz += uz * (want - now2); }
       }
-      if (d < ROPE.near) { const k = Math.max(0, 1 - (ROPE.near - d) * ROPE.settle * dt); p.vx *= k; p.vy *= k; p.vz *= k; } // nearly there: calm down
-      const sp = Math.hypot(p.vx, p.vy, p.vz), cap = ZIP * zip * 1.2;
+      if (d < ROPE.near) { const k = Math.max(0, 1 - (ROPE.near - d) * ROPE.settle * (1 - z) * dt); p.vx *= k; p.vy *= k; p.vz *= k; } // swinging close in: calm down
+      const sp = Math.hypot(p.vx, p.vy, p.vz), cap = ZIP * zip * 1.3;
       if (sp > cap) { const k = cap / sp; p.vx *= k; p.vy *= k; p.vz *= k; }
     }
   } else p.ropeG = null;

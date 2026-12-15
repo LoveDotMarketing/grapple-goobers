@@ -1054,7 +1054,8 @@ function updateMe(dt, now) {
   const l = Math.hypot(wx, wz);
   if (l > 1) { wx /= l; wz /= l; }
 
-  // grapple: hold to swing on the rope (it slowly reels in), WASD pumps the swing, let go to fly off, jump to hop off
+  // grapple: hold to ride the rope. Look at the hook to zip along it; look away (or hold crouch) to swing on it, with WASD
+  // pumping the swing; anything in between mixes the two. Let go to fly off with the speed, jump to hop off
   const wantG = S.locked && (mouse.r || K.ShiftLeft || (!S.rogue && K.KeyE)); // in rogue-like mode E is an ability key
   const gStart = !!me.grapple; S.wishX = wx; S.wishZ = wz;
   if (wantG && !me.grapple && !me.gHeld && now >= me.grappleReady) {
@@ -1074,6 +1075,7 @@ function updateMe(dt, now) {
     jumpMul: (now < me.boosts[1] ? BOOST_MUL[1] : 1) * S.st.jump * (now < S.frozenUntil ? 0.4 : 1),
     grav: now < me.boosts[2] ? BOOST_MUL[2] : 1,
     hang: true,
+    look: me.grapple ? aimDir() : null, slack: !!me.grapple && S.locked && !!(K.KeyC || (!S.rogue && K.KeyQ)), // zip or swing (see above)
     ice: me.onGround && elemView.iceAt(me.x, me.y, me.z, S.world, S.map), // on ice: you slide
     zip: S.st.zip || 1,
     smash: mySmash(now), // fast enough: straight through walls, props, roofs and floors
@@ -1345,6 +1347,8 @@ function updateHud(now) {
       if (now < me.frenzyUntil && Math.random() < 0.3) fx.spark(me.x + (Math.random() - 0.5), me.y + 0.3, me.z + (Math.random() - 0.5), 0, 3, 0, 0.5, 0.1, -2, 0xff5a3c);
     }
     $('grapFill').style.width = (me.grapple ? 100 : clamp(1 - (me.grappleReady - now) / (350 * S.st.grapple), 0, 1) * 100) + '%';
+    $('grapFill').style.background = me.grapple ? `hsl(${Math.round(190 - (me.ropeZ ?? 1) * 140)}, 90%, 58%)` : ''; // hooked: yellow = zipping, blue = swinging
+    $('grapMode').textContent = me.grapple ? ((me.ropeZ ?? 1) > 0.6 ? 'ZIP' : (me.ropeZ ?? 1) > 0.15 ? 'ZIP + SWING' : 'SWING') : '';
     if (!me.alive && S.deathAt) $('dead').innerHTML = `💫 BONKED by ${esc(S.killer || '???')}!<br><small>Back in ${Math.max(0, Math.ceil((S.respawnAt - now) / 1000))}…</small>`;
     $('cross').style.display = me.alive ? '' : 'none';
     if (me.alive && (S.frameNo % 4) === 0) {

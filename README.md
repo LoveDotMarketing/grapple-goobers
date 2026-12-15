@@ -39,7 +39,7 @@ Needs [Node.js](https://nodejs.org) (LTS) on the host PC only. Players just need
 | C / Q (hold) | Crouch: you get shorter and slower. If you are moving fast (off a grapple swing, a hill or Zoomies) you slide and keep your speed; jump out of a slide to carry it |
 | Mouse | Aim |
 | Left click | Shoot (infinite ammo) |
-| Right click / E | Grapple rope - hold to hang on: gravity swings you round the hook (under it, round corners and pillars) while the rope slowly reels in, WASD pumps the swing, let go at the top of a swing to fly off with all its speed, keep holding to hang at the hook |
+| Right click / E | Grapple - hold to ride the rope. **Look at the hook to ZIP** straight to it at full speed (like a zip line). **Look away, or hold crouch, to SWING**: gravity swings you round the hook (under it, round corners and pillars), the rope slowly reels in and WASD pumps the swing. In between mixes the two, so you can zip in, turn your head and whip round. The bar shows ZIP (yellow) or SWING (blue). Let go to fly off with all the speed, keep holding to hang at the hook |
 | 1-5 / mouse wheel | Swap guns |
 | R | Drop the gun you are holding (not the pistol). It lies there for 45 seconds for anyone to grab |
 | F | Rogue-like: play a gamble machine you are standing at |
@@ -172,7 +172,7 @@ What breaks the map in Rogue-like mode:
 ## Speed: smash, ram and launch
 
 How fast you are going matters in a fight. The **speed meter** under the crosshair turns gold and says **SMASH** once you are fast
-enough (normally 17 m/s: a grapple swing, a Zoom Dash, a long fall).
+enough (normally 17 m/s: a grapple zip or swing, a Zoom Dash, a long fall).
 
 - **Smash:** at smash speed you go straight through walls, props, roofs and floors (never the ground, bedrock, or what a
   collectible stands on). Each smash costs some health (10 normally) and a fifth of your speed, so you can chain a few.
