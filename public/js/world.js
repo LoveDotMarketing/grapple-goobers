@@ -334,10 +334,11 @@ export function makePickup(p) {
     const name = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture(M.icon + ' ' + M.name.toUpperCase(), M.color), transparent: true })); name.scale.set(3.4, 0.64, 1); name.position.y = 2.75;
     const price = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture('🪙 ?', 0xffd23f), transparent: true })); price.scale.set(2.2, 0.42, 1); price.position.y = 3.3;
     const beam = new THREE.Mesh(beamGeo, glow());
-    g.add(body, rim, face, top, stick, knob, ...reels, name, price, beam);
+    const shout = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture('JACKPOT!', 0x5be04a), transparent: true, depthTest: false })); shout.scale.set(4.6, 0.9, 1); shout.position.y = 4.1; shout.visible = false; shout.renderOrder = 5;
+    g.add(body, rim, face, top, stick, knob, ...reels, name, price, beam, shout);
     g.rotation.y = Math.random() * Math.PI * 2;
     pad.material.color.setHex(M.color); pad.material.opacity = 0.95; pad.scale.setScalar(1.4);
-    mac = { body, top, knob, reels, name, price, beam, spinT: -1, spinEnd: 0, res: null, priceTxt: '' };
+    mac = { body, top, knob, reels, name, price, beam, shout, spinT: -1, spinEnd: 0, res: null, priceTxt: '', shoutUntil: 0 };
   }
   const obj = {
     g, item, pad, p,
@@ -372,10 +373,21 @@ export function makePickup(p) {
           const face = r === 'win' ? [2, 2, 2] : r === 'lose' ? [4, 4, 4] : [0, 1, 3];
           mac.reels.forEach((s, i) => { s.material.map = iconTexture(REEL[face[i]], 0xffffff); });
           mac.flash = t + 1.2; mac.flashC = r === 'win' ? 0x5be04a : r === 'lose' ? 0xff3b3b : 0xffd23f;
+          // a big word over the machine everyone can read: JACKPOT! / BUST! / nothing...
+          const txt = r === 'win' ? 'JACKPOT!' : r === 'lose' ? 'BUST!' : r === 'safe' ? 'PHEW!' : 'NOTHING...';
+          mac.shout.material.map = labelTexture(txt, r === 'win' ? 0x5be04a : r === 'lose' ? 0xff3b3b : 0xffd23f); mac.shout.material.needsUpdate = true;
+          mac.shout.visible = true; mac.shoutUntil = t + 2.6;
         }
+        if (mac.shout.visible) { const k = mac.shoutUntil - t; mac.shout.visible = k > 0; mac.shout.position.y = 4.1 + (2.6 - k) * 0.35; mac.shout.material.opacity = Math.min(1, k); }
+        // while it spins the light beam shoots up tall and flashes through the rainbow (seen across the map)
+        const hot = spinning || t < (mac.flash || 0);
+        mac.beam.scale.set(hot ? 2.2 : 1, hot ? 4 : 1, hot ? 2.2 : 1);
+        if (hot) mac.beam.material.color.setHex(spinning ? RAINBOW[Math.floor(t * 12) % RAINBOW.length] : mac.flashC);
         if (!spinning) mac.top.material.color.setHex(t < (mac.flash || 0) && Math.floor(t * 8) % 2 ? mac.flashC : 0xffd23f);
         mac.name.position.y = 2.75 + Math.sin(t * 2 + p.x) * 0.08; mac.price.position.y = 3.3 + Math.sin(t * 2 + p.x) * 0.08;
-        mac.beam.material.opacity = 0.3 + Math.sin(t * 3 + p.z) * 0.12;
+        mac.beam.material.opacity = hot ? 0.75 : 0.3 + Math.sin(t * 3 + p.z) * 0.12;
+        if (!hot && mac.beamC !== undefined) mac.beam.material.color.setHex(mac.beamC);
+        if (mac.beamC === undefined) mac.beamC = mac.beam.material.color.getHex();
         return;
       }
       if (ltr) {

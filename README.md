@@ -124,6 +124,8 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
   doubles that machine's price for you (10, 20, 40, 80...), back to 10 every round.
   - 🔫 **Gun Gamble** plays for the gun you are holding: 50% it stacks one of that gun's modifiers (a random new one if the
     gun has none), 35% nothing, 15% it takes a modifier stack away.
+  - **Everyone sees it:** a banner above the weapon bar says who is spinning which machine and what they won or lost (also in
+    the feed), the machine's light beam shoots up and flashes, coins sparkle over the gambler, and the machine shows JACKPOT! or BUST!
   - 🔮 **Power Gamble**: 30% it stacks one of your augments, 20% one of your powers (a random new one if you have none of
     that sort), 35% nothing, 15% it takes away a stack of an augment or power.
 - **Little permanent bonuses** (glowing icons on the map): +6 max health, +2% speed, +3% damage, +3% fire speed, +3% jump.

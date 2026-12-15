@@ -455,6 +455,12 @@ function nearMachine() {
   for (const p of S.pickups) { if (p.p.k !== 'm') continue; const d = Math.hypot(p.p.x - me.x, p.p.z - me.z); if (d < bd && Math.abs(p.p.y - me.y) < 2.5) { bd = d; best = p; } }
   return best;
 }
+// the gambling line under the timer: text, look ('spin' | 'win' | 'lose' | 'none'), how long it stays
+let gambleTimer = 0;
+function gambleHud(txt, kind, ms) {
+  const el = $('gambleHud'); el.textContent = txt; el.className = kind;
+  clearTimeout(gambleTimer); gambleTimer = setTimeout(() => el.classList.add('hidden'), ms);
+}
 // the price over every machine is MY price, which changes as I play
 function machinePrices() {
   if (!S.rg) return;
@@ -862,10 +868,29 @@ const H = {
       else { sfx.nope(); UI.announce('', '🎰 Nothing happened. Try again?', 1600); }
     }, 900);
   },
-  slotfx(m) { // somebody played a gamble machine: spin its reels
+  slotfx(m) { // somebody played a gamble machine: everyone sees it (reels, a light show, coins over the gambler, the HUD and the feed)
     const p = S.pickups[m.i]; if (!p || !p.spin) return;
     p.spin(m.r, performance.now() / 1000);
-    if (m.id !== S.id) sfx.slot(volAt(p.p.x, p.p.y, p.p.z) * 0.6);
+    const M = SLOTS[m.s] || SLOTS[0], who = m.id === S.id ? 'You' : nameOf(m.id), mine = m.id === S.id;
+    if (!mine) sfx.slot(Math.max(0.25, volAt(p.p.x, p.p.y, p.p.z)));
+    gambleHud(`🎰 ${who} ${mine ? 'are' : 'is'} spinning the ${M.icon} ${M.name}…`, 'spin', 900);
+    const until = performance.now() + 900;
+    const coins = () => { const o = posOf(m.id); if (o && o.alive !== false) for (let k = 0; k < 3; k++) fx.spark(o.x + (Math.random() - 0.5), (o.y || 0) + 2.2 + Math.random() * 0.4, o.z + (Math.random() - 0.5), (Math.random() - 0.5) * 2, 3, (Math.random() - 0.5) * 2, 0.7, 0.13, 8, 0xffd23f); if (performance.now() < until) setTimeout(coins, 90); };
+    coins();
+    setTimeout(() => { // the result, for everyone
+      const I = m.c && ({ wmod: WMODS, aug: AUGMENTS, pow: POWERS })[m.c][m.k], what = I ? `${I.icon} ${I.name}` : '';
+      const gun = m.c === 'wmod' && WEAPONS[m.w] ? ` on ${mine ? 'your' : 'their'} ${WEAPONS[m.w].silly}` : '';
+      if (m.r === 'win') {
+        gambleHud(`🎰 ${who} WON +1 ${what}${gun}!`, 'win', 3000);
+        if (!mine) UI.addFeed(`🎰 <b>${esc(who)}</b> won +1 <b>${esc(what)}</b> at the ${M.name}`);
+        for (let k = 0; k < 4; k++) setTimeout(() => fx.burst(p.p.x, p.p.y + 2.2, p.p.z, 40, [0xffd23f, 0xfff3a8, 0xffffff, 0x5be04a], 12, 1.3, 0.15, 10), k * 180); // a fountain of coins
+        const o = posOf(m.id); if (o) fx.burst(o.x, (o.y || 0) + 1.2, o.z, 50, [0xffd23f, 0xfff3a8, 0x5be04a], 9, 1, 0.14);
+      } else if (m.r === 'lose') {
+        gambleHud(`💀 ${who} lost a stack of ${what}${gun}`, 'lose', 3000);
+        if (!mine) UI.addFeed(`💀 The ${M.name} took a stack of <b>${esc(what)}</b> from <b>${esc(who)}</b>`);
+        fx.burst(p.p.x, p.p.y + 2, p.p.z, 45, [0x2b1b4b, 0x555555, 0xff3b3b], 6, 1.4, 0.22, -2);
+      } else gambleHud(`🎰 ${who} got nothing${m.r === 'safe' ? ' (nothing to lose!)' : ''}`, 'none', 2000);
+    }, 900);
   },
   drop(m) { // somebody (maybe you) dropped a gun with R
     if (m.id !== S.id) return;

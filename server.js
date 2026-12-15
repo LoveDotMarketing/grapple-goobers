@@ -216,7 +216,7 @@ function playSlot(e, i, now) {
   if (hp1 > hp0) e.hp += hp1 - hp0; e.hp = Math.min(e.hp, hp1);
   if (out.c === 'pow' || out.c === 'aug') G.showDirty = true;
   send(e.ws, { t: 'slot', i, s, cost, w: e.cur, ...out });
-  cast({ t: 'slotfx', i, id: e.id, r: out.r });
+  cast({ t: 'slotfx', i, id: e.id, s, r: out.r, c: out.c, k: out.k, n: out.n, w: e.cur }); // everyone sees who gambled and how it went
   sendRg(e);
 }
 function buildPickups() {

@@ -110,6 +110,11 @@ table.sc tr.win td:first-child::after { content: " 👑"; }
 #timer { font-size: 44px; line-height: 1; }
 #timer.low { color: #ff6b6b; animation: jig .5s linear infinite; }
 #roundInfo { font-size: 17px; } #mapName { font-size: 15px; opacity: .9; }
+/* somebody is gambling: a pill under the timer that everyone sees */
+#gambleHud { position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%); white-space: nowrap; pointer-events: none; padding: 5px 14px; border-radius: 999px; font-size: 17px; font-weight: 900; color: #2b1b4b; background: #ffd23f; box-shadow: 0 3px 0 #2b1b4b; }
+#gambleHud.spin { animation: gamblePulse .25s ease-in-out infinite alternate; }
+#gambleHud.win { background: #5be04a; } #gambleHud.lose { background: #ff6b6b; color: #fff; } #gambleHud.none { background: #e8eef2; }
+@keyframes gamblePulse { from { transform: translateX(-50%) scale(1); } to { transform: translateX(-50%) scale(1.08); } }
 #boss { position: absolute; top: 92px; left: 50%; transform: translateX(-50%); width: min(560px, 70vw); text-align: center; }
 #bossName { font-size: 24px; color: #ff8fa3; -webkit-text-stroke: 1.5px var(--ink); paint-order: stroke fill; }
 #boss .bar { width: auto; height: 22px; border: 3px solid var(--ink); border-radius: 12px; background: rgba(43, 27, 75, .55); overflow: hidden; }
