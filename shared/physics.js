@@ -8,6 +8,7 @@ export const DUCK_H = 1.1, DUCK_EYE = 0.62, DUCK_SPEED = 0.5, SLIDE_MIN = 10.5, 
 // wall jump: push away from the wall, speed upwards, seconds before the next one, how close the wall must be
 export const WALL_PUSH = 8, WALL_UP = 9.5, WALL_CD = 0.45, WALL_REACH = 0.32;
 export const ICE_GRIP = 1.4; // how quickly you can change speed on ice (on ground it is 12)
+export const SMASH_FALL = 20; // falling at least this fast (or 1.3 x your smash speed, if more) crashes through a roof or floor
 const EPS = 0.001;
 
 // Box flags (map.boxes[i].f): 1 = decoration (no collision), 2 = glows (unlit), 4 = gone (blown up),
@@ -78,16 +79,16 @@ export class World {
   }
 
   // index (slot) of a solid box overlapping a player (h metres tall) standing with feet at (x,y,z), or -1
-  hit(x, y, z, h = PH) { return this.hitBox(x - PR, y, z - PR, x + PR, y + h, z + PR); }
-  // index (slot) of a solid box overlapping the box (x0..x1, y0..y1, z0..z1), or -1
-  hitBox(x0, y0, z0, x1, y1, z1) {
+  hit(x, y, z, h = PH, skip = null) { return this.hitBox(x - PR, y, z - PR, x + PR, y + h, z + PR, skip); }
+  // index (slot) of a solid box overlapping the box (x0..x1, y0..y1, z0..z1), or -1. skip = slots to ignore (being smashed through)
+  hitBox(x0, y0, z0, x1, y1, z1, skip = null) {
     const b = this.bx, gw = this.gw;
     const ix0 = this.ci(x0), ix1 = this.ci(x1), iz0 = this.ci(z0), iz1 = this.ci(z1);
     for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
       const cell = this.cells[ix + iz * gw];
       for (let k = 0; k < cell.length; k++) {
         const o = cell[k] * 6;
-        if (x1 > b[o] && x0 < b[o + 3] && y1 > b[o + 1] && y0 < b[o + 4] && z1 > b[o + 2] && z0 < b[o + 5]) return cell[k];
+        if (x1 > b[o] && x0 < b[o + 3] && y1 > b[o + 1] && y0 < b[o + 4] && z1 > b[o + 2] && z0 < b[o + 5] && !(skip && skip.has(cell[k]))) return cell[k];
       }
     }
     return -1;
@@ -199,15 +200,26 @@ export function rayBox(ox, oy, oz, dx, dy, dz, x0, y0, z0, x1, y1, z1) {
   return tmin < 0 ? 0 : tmin;
 }
 
-function slide(w, p, axis, d) {
+function slide(w, p, axis, d, sm) {
   if (d === 0) return;
   const b = w.bx;
   if (axis === 0) p.x += d; else if (axis === 2) p.z += d; else p.y += d;
   const h = p.h || PH;
-  for (let it = 0; it < 4; it++) {
-    const i = w.hit(p.x, p.y, p.z, h);
+  for (let it = 0; it < 6; it++) {
+    const i = w.hit(p.x, p.y, p.z, h, p.ghost);
     if (i < 0) return;
     const o = i * 6;
+    // SMASH: fast enough, and it is not something you would just step up on: go straight through it (the server breaks it)
+    if (sm) {
+      const sp = Math.hypot(p.vx, p.vy, p.vz), lip = b[o + 4] - p.y;
+      const fast = axis === 1 ? (d < 0 ? -p.vy >= Math.max(SMASH_FALL, sm.min * 1.3) : p.vy >= sm.min) : sp >= sm.min && lip > STEP;
+      if (fast && sm.can(i)) {
+        (p.ghost || (p.ghost = new Set())).add(i); p.ghostT = 0.45;
+        sm.hit(i, sp);
+        const k = sm.keep; p.vx *= k; p.vy *= k; p.vz *= k;
+        continue;
+      }
+    }
     if (axis === 1) {
       if (d < 0) { p.y = b[o + 4] + EPS; p.onGround = true; } else p.y = b[o + 1] - h - EPS;
       p.vy = 0;
@@ -246,7 +258,8 @@ function wallNormal(w, p, inp) {
 //    stepPlayer also keeps: duck (crouched), sliding, h (current height), wallT (seconds until the next wall jump),
 //    wallN / wallK (the last wall kicked off)
 // inp: { wx, wz (wish direction, length <= 1), jump, speed, jumpMul, grav, hang, crouch, jumpPress (jump was just pressed),
-//        airJumps (extra jumps allowed in mid-air), airOk (false = this press may not be an air hop), ice (standing on ice: you slide) }
+//        airJumps (extra jumps allowed in mid-air), airOk (false = this press may not be an air hop), ice (standing on ice: you slide),
+//        zip (grapple pull strength, 1 = normal), smash: null | { min (m/s), keep (share of speed kept), can(slot), hit(slot, speed) } }
 export function stepPlayer(w, p, inp, dt) {
   const maxSp = RUN * (inp.speed || 1);
   // crouching makes you shorter; you only stand back up when there is room for your head
@@ -263,7 +276,7 @@ export function stepPlayer(w, p, inp, dt) {
     else if (d < 1.4) {
       if (inp.hang) { p.vx = p.vy = p.vz = 0; } else p.grapple = null;
     } else {
-      const k = Math.min(1, 7 * dt), s = Math.min(ZIP, 6 + d * 6);
+      const k = Math.min(1, 7 * dt), s = Math.min(ZIP * (inp.zip || 1), 6 + d * 6);
       p.vx += (dx / d * s - p.vx) * k; p.vy += (dy / d * s - p.vy) * k; p.vz += (dz / d * s - p.vz) * k;
     }
   }
@@ -317,10 +330,12 @@ export function stepPlayer(w, p, inp, dt) {
   const wasGround = p.onGround;
   const dist = Math.hypot(p.vx, p.vy, p.vz) * dt, n = Math.max(1, Math.ceil(dist / 0.2)), sdt = dt / n;
   p.onGround = false;
+  if (p.ghostT > 0) { p.ghostT -= dt; if (p.ghostT <= 0 && p.ghost) p.ghost.clear(); } // bits being smashed through stop being ignored
+  const sm = inp.smash || null;
   for (let i = 0; i < n; i++) {
-    slide(w, p, 0, p.vx * sdt);
-    slide(w, p, 2, p.vz * sdt);
-    slide(w, p, 1, p.vy * sdt);
+    slide(w, p, 0, p.vx * sdt, sm);
+    slide(w, p, 2, p.vz * sdt, sm);
+    slide(w, p, 1, p.vy * sdt, sm);
   }
 
   const gh = w.groundH(p.x, p.z);

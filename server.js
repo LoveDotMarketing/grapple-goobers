@@ -7,7 +7,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { generateMap } from './shared/mapgen.js';
-import { World, stepProjectile, rayBox, PR, PH, EYE, DUCK_H, F_DECO, F_GONE, F_SAFE } from './shared/physics.js';
+import { World, stepProjectile, rayBox, PR, PH, EYE, DUCK_H, F_DECO, F_GONE, F_SAFE, F_GROUND } from './shared/physics.js';
 import { initDestruct, carve, crater, chip, flushDestruct, navTick } from './server/destruct.js';
 import * as Elem from './server/elements.js';
 import * as Hz from './server/hazards.js';
@@ -15,7 +15,7 @@ import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from 
 import { NavGrid, initBot, updateBot, botHurt, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
-import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, GMODS, MYTHICS, BONK, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod, SLOTS, slotPrice, slotRoll } from './shared/rogue.js';
+import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, GMODS, MYTHICS, BONK, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod, SLOTS, slotPrice, slotRoll, smashStats, GOD } from './shared/rogue.js';
 import * as Powers from './server/powers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -392,6 +392,7 @@ function nextRound() {
       if (!e.rg.cls && G.round >= RG.classRound) e.rg.cls = keys[rand(keys.length)];
       while (e.rg.cls && e.rg.pend > 0) autoClass(e); // class choices nobody made: power up first, then a random extra class
       autoBonk(e);
+      e.rg.god = G.round >= RG.rounds ? 2 : G.round >= RG.rounds - 1 ? 1 : 0; // the last two rounds: everyone becomes a god (see GOD)
       e.rg.need = e.rg.need2 = false; e.hp = bodyStats(e.rg).maxHp;
     }
     Powers.resetRound(G);
@@ -631,7 +632,69 @@ function botFire(b, sk, now) {
   cast({ t: 'shot', id: b.id, w: b.cur, o: [r2(ox), r2(oy), r2(oz)], e: ends });
   for (const [e, d] of hits) { if (e.mob) hurtMob(G, e, b.id, d, b.cur, mobApi); else damage(e, b.id, d, b.cur); }
 }
-const botApi = { botFire };
+const botApi = { botFire, smash: (e, p, v, g) => smashAt(e, p, v, g, Date.now()), smashStats: e => smashStats(e.rg) }; // bots smash through things too
+// ---------------- velocity: smashing through things, ramming, being launched ----------------
+// e hit the map at p moving at v (fast enough: see smashStats). It goes through: a body-sized tunnel is broken ahead of it
+// (or, crashing down, a hole in the roof or floor). ground = slammed into the ground: a crater instead.
+// It costs e some health - unless someone launched e into it, then it hurts more and counts as that someone's hit.
+function smashAt(e, p, v, ground, now) {
+  if (!e.alive || G.phase !== 'playing' || now < (e.smashAt || 0) || Math.hypot(p[0] - e.x, p[1] - e.y, p[2] - e.z) > 7) return;
+  const sp = Math.min(70, Math.hypot(v[0], v[1], v[2])), st = smashStats(e.rg), launched = now - (e.knockAt || 0) < 1600 && e.knockBy;
+  if (sp < Math.min(st.min, launched ? 10 : st.min) * 0.9) return;
+  e.smashAt = now + 120;
+  const dx = v[0] / sp, dy = v[1] / sp, dz = v[2] / sp;
+  let n = 0;
+  if (ground) n = crater(G, p[0], p[1], p[2], Math.min(2.6, 0.8 + sp * 0.05));
+  else if (Math.abs(dy) > 0.7) { const y0 = dy < 0 ? p[1] - 3 : p[1] + 0.5, y1 = dy < 0 ? p[1] + 0.3 : p[1] + 4.5; n = carve(G, { x0: p[0] - 0.95, y0, z0: p[2] - 0.95, x1: p[0] + 0.95, y1, z1: p[2] + 0.95 }); }
+  else for (let s = -0.3; s < 3.6; s += 1.1) { const x = p[0] + dx * s, z = p[2] + dz * s; n += carve(G, { x0: x - 0.85, y0: p[1] + 0.12, z0: z - 0.85, x1: x + 0.85, y1: p[1] + 2.15, z1: z + 0.85 }); }
+  if (!n) return;
+  cast({ t: 'smashfx', id: e.id, x: r2(p[0]), y: r2(p[1] + 1), z: r2(p[2]), s: r2(sp) });
+  if (launched) damage(e, e.knockBy, 12 + sp * 0.7, -14); // slammed through it by somebody: their hit
+  else if (st.self > 0) damage(e, e.id, st.self, -13);
+  if (st.wave && e.alive) ramWave(e, p[0], p[1] + 1, p[2], st.wave, now); // Battering Ram
+}
+// Battering Ram: a shockwave where you smash or ram
+function ramWave(e, x, y, z, dmg, now) {
+  cast({ t: 'pboom', x: r2(x), y: r2(y), z: r2(z), r: 4, c: 6 });
+  for (const t of [...G.ents.values(), ...G.mobs]) {
+    if (!t.alive || t === e || Math.hypot(t.x - x, t.z - z) > 4 + (t.r || 0) || Math.abs(t.y - y) > 3) continue;
+    if (t.mob) hurtMob(G, t, e.id, dmg * bodyStats(e.rg).dmg, -15, mobApi); else if (G.mode === 'pvp' || G.ffa) damage(t, e.id, dmg * bodyStats(e.rg).dmg, -15);
+  }
+}
+// Throw t (a Goober, a bot or a gremlin) with velocity (vx, vy, vz). by = who did it (it gets the credit if t smashes into things).
+// Fast enough, a Goober smashes through walls and props (and craters the ground); a gremlin flies and breaks what it hits.
+function knock(t, vx, vy, vz, by, now) {
+  if (!t || !t.alive) return;
+  if (t.mob) { if (t.horde === undefined && !t.mini) return; t.kv = [vx, vy, vz]; t.kUntil = now + 1100; t.kBy = by; return; } // (giants are too heavy)
+  t.knockAt = now; t.knockBy = by && by !== t.id ? by : 0;
+  if (t.bot) { t.vx += vx; t.vy = Math.max(t.vy, vy); t.vz += vz; t.onGround = false; t.grapple = null; }
+  else if (t.ws) send(t.ws, { t: 'knock', v: [r2(vx), r2(vy), r2(vz)] });
+}
+// Ramming: a Goober moving at smash speed into a gremlin, a giant or (in a fight between Goobers) another Goober hurts it and
+// launches it the way they were going. A giant just takes the hit.
+const RAM_CD = 600;
+function ramTick(now) {
+  for (const e of G.ents.values()) {
+    if (!e.alive) continue;
+    const sp = Math.hypot(e.hvx || 0, e.hvz || 0), st = smashStats(e.rg);
+    if (sp < st.min) continue;
+    const dx = e.hvx / sp, dz = e.hvz / sp, hits = e.ramHit || (e.ramHit = {});
+    const targets = [...G.mobs, ...(G.mode === 'pvp' || G.ffa ? [...G.ents.values()] : [])];
+    for (const t of targets) {
+      if (t === e || !t.alive || now - (hits[t.id] || 0) < RAM_CD) continue;
+      const r = (t.r || PR) + 0.9;
+      if (Math.hypot(t.x - e.x, t.z - e.z) > r || t.y > e.y + 1.8 || t.y + (t.h || PH) < e.y) continue;
+      if ((t.x - e.x) * dx + (t.z - e.z) * dz < -0.3) continue; // only what is in front
+      hits[t.id] = now;
+      const dmg = (sp - st.min * 0.5) * 1.6 * st.ram * bodyStats(e.rg).dmg;
+      cast({ t: 'ram', id: e.id, x: r2(t.x), y: r2(t.y + 1), z: r2(t.z), s: r2(sp) });
+      if (t.mob) hurtMob(G, t, e.id, dmg, -15, mobApi); else damage(t, e.id, dmg, -15);
+      const k = Math.min(45, sp * 0.95 * Math.pow(st.ram, 0.25));
+      knock(t, dx * k, 5 + k * 0.15, dz * k, e.id, now);
+      if (st.wave) ramWave(e, t.x, t.y + 1, t.z, st.wave, now);
+    }
+  }
+}
 // A Goober's bullets wear down whatever they hit (the browser says where each one ended)
 function chipShots(e, W, o, ends) {
   const k = W.dmg * (1 + 0.5 * augCount(e.rg, 'demo')) * (e.rg && (e.rg.mods[e.cur] || []).includes('heavy') ? 1.5 : 1);
@@ -699,6 +762,9 @@ const mobApi = {
   cast, damage, scores,
   hole: (x, y, z, r, ring, by) => mapHole(x, y, z, r, ring, by), // break the map (power blasts, lightning, giants, gremlins)
   occupied: r => destructApi.occupied(r), // is anyone standing in this box? (ice never freezes somebody inside)
+  knock: (t, vx, vy, vz, by) => knock(t, vx, vy, vz, by, Date.now()), // throw someone (brute charges, giant stomps)
+  smash: (e, p, v, ground) => smashAt(e, p, v, ground, Date.now()), // a bot went through something
+  smashStats: e => smashStats(e.rg),
   fire: (x, y, z, amt, by) => Elem.addFire(G, x, y, z, amt, by),
   blastEl: (x, y, z, r, fireBy) => { Elem.blastElements(G, x, y, z, r); if (fireBy >= 0) Elem.addFire(G, x, y, z, 80, fireBy); Hz.blastHazards(G, x, y, z, r, 0, Date.now()); },
   ice: (x, y, z, amt) => Elem.addIce(G, x, y, z, amt, mobApi),
@@ -748,7 +814,7 @@ function onDealt(e, amt, w) {
   const L = gunFor(w, e.rg, false).leech;
   if (L) { e.leechAcc = (e.leechAcc || 0) + amt * L; if (e.leechAcc >= 1) { const n = Math.floor(e.leechAcc); e.leechAcc -= n; heal(e, n); } }
 }
-const rgMsg = e => ({ t: 'rg', b: { gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, gmods: e.rg.gmods, banish: e.rg.banish, banned: e.rg.banned, bonkN: e.rg.bonkN, pendDouble: e.rg.pendDouble, pendMyth: e.rg.pendMyth, myth: e.rg.myth, pows: e.rg.pows, cls: e.rg.cls, xcls: e.rg.xcls, clsUp: e.rg.clsUp, letters: e.rg.letters, bonk: e.rg.bonk, pend: e.rg.pend, slot: e.rg.slot }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
+const rgMsg = e => ({ t: 'rg', b: { god: e.rg.god || 0, gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, gmods: e.rg.gmods, banish: e.rg.banish, banned: e.rg.banned, bonkN: e.rg.bonkN, pendDouble: e.rg.pendDouble, pendMyth: e.rg.pendMyth, myth: e.rg.myth, pows: e.rg.pows, cls: e.rg.cls, xcls: e.rg.xcls, clsUp: e.rg.clsUp, letters: e.rg.letters, bonk: e.rg.bonk, pend: e.rg.pend, slot: e.rg.slot }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
 const sendRg = e => { e.rgDirty = false; if (e.ws) send(e.ws, rgMsg(e)); };
 
 // Everything this Goober could be offered right now: guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
@@ -883,7 +949,15 @@ function useAbility(e, s, d, now) {
   if (k === 'snack') heal(e, 40 * P);
   else if (k === 'bubble') e.safeUntil = Math.max(e.safeUntil, now + 2000 * P);
   else if (k === 'frenzy') e.frenzyUntil = now + 5000 * P;
-  else if (k === 'wave') explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 70 * P, radius: 6, noSelf: true, ring: true });
+  else if (k === 'wave') {
+    explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 70 * P, radius: 6, noSelf: true, ring: true });
+    for (const t of [...G.ents.values(), ...G.mobs]) { // and flings everyone close away, hard enough to go through walls
+      if (t === e || !t.alive || (!t.mob && G.mode !== 'pvp' && !G.ffa)) continue;
+      const dx = t.x - e.x, dz = t.z - e.z, d = Math.hypot(dx, dz);
+      if (d > 6.5 || d < 0.01) continue;
+      const k = (26 - d * 2) * Math.sqrt(P); knock(t, dx / d * k, 7, dz / d * k, e.id, now);
+    }
+  }
   else if (k === 'dash') { // smash a way through whatever is in front, at body height (never the floor)
     const l = Math.hypot(d[0], d[2]) || 1, dx = d[0] / l, dz = d[2] / l, len = 7 * Math.sqrt(P);
     for (let s = 0.4; s < len; s += 1.2) { const x = e.x + dx * s, z = e.z + dz * s; carve(G, { x0: x - 0.85, y0: e.y + 0.25, z0: z - 0.85, x1: x + 0.85, y1: e.y + 2.3, z1: z + 0.85 }); }
@@ -1001,6 +1075,7 @@ function tickRoom(now, dt) {
       if (Math.abs(e.hvx) > 40 || Math.abs(e.hvz) > 40) e.hvx = e.hvz = 0; // a teleport (respawn, Blink), not speed
       e.hpx = e.x; e.hpz = e.z;
     }
+    if (live) ramTick(now); // Goobers going fast enough ram what they run into
     if (G.horde && (G.mode === 'horde' || G.ffa)) updateHorde(G, dt, now, live, mobApi); // the rogue-like final has the horde too
     if (G.mode !== 'horde' && G.mobs.length) updateMobs(G, dt, now, live, mobApi);
     if (G.mode === 'boss' && now - (G.scoreAt || 0) > 2000) { G.scoreAt = now; cast(scores()); } // keep the monster-damage scoreboard fresh
@@ -1197,6 +1272,7 @@ function onMessage(ws, m) {
       break;
     }
     case 'drop': dropGun(e, m.w, now); break;
+    case 'smash': if (vec3(m.p) && vec3(m.v)) smashAt(e, m.p, m.v, !!m.g, now); break; // the browser hit something fast enough to go through it
     case 'slot': if (Number.isInteger(m.i)) playSlot(e, m.i, now); break; // F at a gamble machine // R: leave a gun on the floor for somebody else
     case 'abil': { // rogue-like: use the ability on Q (0) or E (1)
       if (!e.rg || !e.alive || G.phase !== 'playing' || now < G.warmUntil || (m.s !== 0 && m.s !== 1)) return;

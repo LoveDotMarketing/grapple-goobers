@@ -313,6 +313,26 @@ function stepSpits(G, dt, api) {
   }
 }
 
+// A launched gremlin flies (and falls); whatever it hits hard enough breaks, and it gets hurt (credited to whoever threw it)
+function flung(G, m, dt, now, api) {
+  const v = m.kv, W = G.world;
+  v[1] -= HOP_GRAV * dt;
+  const sp = Math.hypot(v[0], v[1], v[2]), len = sp * dt;
+  const h = len > 1e-4 ? W.raycast(m.x, m.y + m.h * 0.5, m.z, v[0] / sp, v[1] / sp, v[2] / sp, len + m.r) : null;
+  if (h && h.s >= 0 && sp > 11 && api.carve) { // through it
+    api.carve({ x0: h.x - 0.9, y0: h.y - 0.9, z0: h.z - 0.9, x1: h.x + 0.9, y1: h.y + 0.9, z1: h.z + 0.9 });
+    hurtMob(G, m, m.kBy, 10 + sp * 0.9, -14, api);
+    v[0] *= 0.75; v[1] *= 0.75; v[2] *= 0.75;
+  } else if (h) { // stopped by it (the ground, or too slow)
+    if (h.ny > 0.5) { if (v[1] < -14 && api.hole) { api.hole(h.x, h.y, h.z, 1.1, false, 0); hurtMob(G, m, m.kBy, 8 - v[1] * 0.8, -14, api); } m.kv = null; m.y = h.y; m.vy = 0; return; }
+    v[0] = v[2] = 0;
+  }
+  m.x += v[0] * dt; m.y += v[1] * dt; m.z += v[2] * dt;
+  const lim = W.half - 1; m.x = Math.max(-lim, Math.min(lim, m.x)); m.z = Math.max(-lim, Math.min(lim, m.z));
+  const fl = W.floorAt(m.x, m.y + 0.5, m.z);
+  if (m.y <= fl && v[1] <= 0) { m.y = fl; m.kv = null; }
+  if (now > m.kUntil + 1500) m.kv = null; // (never fly forever)
+}
 // Big gremlins charge: they stop, rear up for a moment (gact), then barrel straight at you, smashing through walls.
 // Returns true while busy with a charge.
 function brute(G, m, tgt, dt, now, api, sk) {
@@ -331,7 +351,7 @@ function brute(G, m, tgt, dt, now, api, sk) {
   m.x = Math.max(-lim, Math.min(lim, m.x + c.dx * step)); m.z = Math.max(-lim, Math.min(lim, m.z + c.dz * step));
   if (api.carve && now >= (m.smashAt || 0)) { m.smashAt = now + 180; const cx = m.x + c.dx * (m.r + 0.4), cz = m.z + c.dz * (m.r + 0.4); api.carve({ x0: cx - 1, y0: m.y + 0.3, z0: cz - 1, x1: cx + 1, y1: m.y + m.h + 0.2, z1: cz + 1 }); }
   fall(G, m, dt);
-  for (const e of G.ents.values()) if (!c.hit && e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.z - m.z) < m.r + 0.9 && Math.abs(e.y - m.y) < 2) { c.hit = true; api.damage(e, m.id, 34 * m.dmgK * sk.dmg, -2); if (m.aff) touch(G, m, e, now, api); }
+  for (const e of G.ents.values()) if (!c.hit && e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.z - m.z) < m.r + 0.9 && Math.abs(e.y - m.y) < 2) { c.hit = true; api.damage(e, m.id, 34 * m.dmgK * sk.dmg, -2); if (m.aff) touch(G, m, e, now, api); if (api.knock) api.knock(e, c.dx * 22, 8, c.dz * 22, m.id); } // and sends them flying
   return true;
 }
 
@@ -388,6 +408,7 @@ export function updateHorde(G, dt, now, live, api) {
     if ((m.aff & A.shocking) && shock) for (const e of G.ents.values()) if (e.alive && now >= e.safeUntil && Math.hypot(e.x - m.x, e.y - m.y, e.z - m.z) < m.r + 3) api.damage(e, m.id, 4 * m.dmgK * sk.dmg * api.zapped(e, m.id), -7);
     if (m.aff) elementSteps(G, m, now, api, 1); // Burning / Frosty / Shocking elites leave fire or ice behind, or electrify water
     if (now < (m.frozenUntil || 0)) continue; // frozen solid: it cannot move, bite or spit
+    if (m.kv) { flung(G, m, dt, now, api); continue; } // launched (rammed, flung by a Bonk Wave): flying, not walking
 
     if (T.boom) {
       if (m.fuseAt) { if (now >= m.fuseAt) { m.alive = false; boom(G, m, api, 0); } continue; } // fuse lit: it stands still, then bang

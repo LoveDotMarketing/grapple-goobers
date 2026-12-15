@@ -202,6 +202,13 @@ export class NavGrid {
   }
 }
 
+// what a bot needs to smash through things at speed (like a Goober in the browser)
+function botSmash(G, b, api, now) {
+  const st = api.smashStats(b), launched = now - (b.knockAt || 0) < 1600;
+  return { min: launched ? Math.min(st.min, 10) : st.min, keep: st.keep,
+    can: s => { const B = G.map.boxes[G.world.idx[s]]; return !!B && !(B.f & 8) && !(B.f & 16); }, // not protected, not the ground
+    hit: (s, sp) => api.smash(b, [b.x, b.y, b.z], [b.vx, b.vy, b.vz], false) };
+}
 export function initBot(e) {
   e.ai = {
     nextThink: 0, target: null, visible: false, seenAt: 0, lastSeen: null, lastSeenT: 0,
@@ -411,6 +418,8 @@ export function updateBot(b, G, dt, now, live, api) {
     grav: now < b.boosts[2] ? BOOST_MUL[2] : 1,
     hang: false,
     ice: now < (b.slipUntil || 0), // on ice: slides
+    zip: b.rg ? bodyStats(b.rg).zip : 1,
+    smash: api.smash ? botSmash(G, b, api, now) : null, // fast enough: through walls
   }, dt);
   if (had && !b.grapple) ai.path = null;
 

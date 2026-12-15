@@ -242,6 +242,10 @@ function bossAct(G, m, dt, now, api, tgt) {
   if (m.act === 'stomp') {
     if (now < m.actAt) return;
     api.explode({ id: 0, by: m.id, w: 3, x: m.ax, y: G.world.floorAt(m.ax, m.y + 2, m.az) + 0.5, z: m.az, dmg: STOMP.dmg * sk.dmg * (m.dmgK || 1), radius: STOMP.radius, crater: 2.8 });
+    if (api.knock) for (const e of G.ents.values()) { // the shockwave throws people up and away
+      const dx = e.x - m.ax, dz = e.z - m.az, d = Math.hypot(dx, dz);
+      if (e.alive && d < STOMP.radius + 1 && d > 0.01) { const k = 22 * (1 - d / (STOMP.radius + 2)); api.knock(e, dx / d * k, 12, dz / d * k, m.id); }
+    }
     m.act = null; return;
   }
   if (m.act === 'throw') {
@@ -265,6 +269,7 @@ function bossAct(G, m, dt, now, api, tgt) {
       if (!e.alive || m.hitIds.includes(e.id) || Math.hypot(e.x - m.x, e.z - m.z) > m.r + 1.2 || e.y > m.y + m.h) continue;
       m.hitIds.push(e.id);
       api.explode({ id: 0, by: m.id, w: 3, x: e.x, y: e.y + 0.6, z: e.z, dmg: 45 * sk.dmg * (m.dmgK || 1), radius: 3, crater: 1.2 });
+      if (api.knock) api.knock(e, m.cdx * 32, 10, m.cdz * 32, m.id); // swatted across the map (through whatever is in the way)
     }
     const lim = G.world.half - m.r - 1;
     if (now >= m.actEnd || Math.abs(m.x) >= lim || Math.abs(m.z) >= lim) m.act = null;

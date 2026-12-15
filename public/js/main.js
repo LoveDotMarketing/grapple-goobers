@@ -5,7 +5,7 @@ import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MI
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { HordeView } from './horde.js';
 import * as RUI from './rogue.js';
-import { RG, ABILITIES, STATS, CLASSES, KIND_NAME, bodyStats, gunFor, abilityFor, augCount, SLOTS, slotPrice, WMODS, AUGMENTS, POWERS } from '/shared/rogue.js';
+import { RG, ABILITIES, STATS, CLASSES, KIND_NAME, smashStats, GOD, bodyStats, gunFor, abilityFor, augCount, SLOTS, slotPrice, WMODS, AUGMENTS, POWERS } from '/shared/rogue.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE, setDetail } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
 import { ElemView } from './elements.js';
@@ -347,6 +347,7 @@ function updatePowerFx(dt, t, now) {
         const a = a0 + i * Math.PI * 2 / sh.orbs; m.position.set(o.x + Math.cos(a) * 2.3, o.y + 1 + Math.sin(t * 5 + i) * 0.12, o.z + Math.sin(a) * 2.3); m.visible = true; oi++;
         if (Math.random() < dt * 12) fx.spark(m.position.x, m.position.y, m.position.z, 0, 0.3, 0, 0.3, 0.09, 0, 0x9bf6ff);
       }
+      if (sh.god && Math.random() < dt * (sh.god * 18)) { const a = Math.random() * 6.28; fx.spark(o.x + Math.cos(a) * 0.7, o.y + Math.random() * 2, o.z + Math.sin(a) * 0.7, 0, 2.5, 0, 0.6, 0.12, -1, sh.god > 1 ? 0xffd23f : 0xfff3a8); } // gods glow gold
       if (sh.aura) {
         let m = auraPool[ai]; if (!m) { m = auraPool[ai] = new THREE.Mesh(AURA_GEO, new THREE.MeshBasicMaterial({ color: 0xfff3a8, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending })); scene.add(m); }
         const k = (t * 1.3) % 1; m.position.set(o.x, o.y + 0.12, o.z); m.scale.setScalar(sh.aura * (0.75 + 0.25 * k)); m.material.opacity = 0.75 * (1 - k * 0.7); m.visible = true; ai++;
@@ -633,6 +634,11 @@ const H = {
   // ---- rogue-like ----
   rg(m) { // my build changed (bought something, found a bonus, earned gold)
     S.rogue = true; S.rg = m; S.st = bodyStats(m.b); UI.setMaxHp(S.st.maxHp);
+    const god = m.b.god || 0;
+    if (god !== (S.godShown || 0)) { // the last two rounds: you are a god now
+      S.godShown = god;
+      if (god) setTimeout(() => { UI.announce(`${GOD.icon[god]} YOU ARE ${god > 1 ? 'ALMIGHTY' : 'A DEMIGOD'}!`, god > 1 ? 'Even faster, even stronger: you smash through buildings almost at a run, it costs you nothing, and your rams hit three times as hard' : 'Faster, stronger, an extra air jump, and you smash through walls at lower speed for less damage', 4500); sfx.win(); }, 9000);
+    }
     if (me.inv !== m.inv) { me.inv = m.inv; UI.hudWeapons(me.inv, me.cur); }
     UI.hudHealth(me.hp); RUI.hudBuild(S); machinePrices();
     if (S.phase === 'shop') RUI.renderShop(S);
@@ -657,7 +663,7 @@ const H = {
     else if (m.id !== S.id && A && volAt(o.x, o.y, o.z) > 0.25) UI.addFeed(`${esc(nameOf(m.id))} used ${A.icon} ${esc(A.name)}`);
   },
   // ---- powers: the server tells us what to draw ----
-  show(m) { S.show.clear(); for (const a of m.l) { S.show.set(a[0], { orbs: a[1], aura: a[2], souls: a[3], cls: a[4], mul: a[5] || 100 }); const p = S.roster.get(a[0]);
+  show(m) { S.show.clear(); for (const a of m.l) { S.show.set(a[0], { orbs: a[1], aura: a[2], souls: a[3], cls: a[4], mul: a[5] || 100, god: a[6] || 0 }); const p = S.roster.get(a[0]);
       if (p) p.clsIcons = String(a[4] || '').split(',').filter(Boolean).map(c => { const k = c.replace('+', ''); return CLASSES[k] ? CLASSES[k].icon + (c.endsWith('+') ? '⬆️' : '') : ''; }).join(''); }
     const mine = S.show.get(S.id); $('rgSoul').textContent = (mine && mine.souls ? `🫙 ${mine.souls} ` : '') + (mine && mine.mul > 100 ? `💥 +${mine.mul - 100}%` : ''); }, // 💥 = how much harder my guns hit right now
   zap(m) { // chain lightning: a jagged bolt through each point
@@ -755,6 +761,12 @@ const H = {
     else if (m.k === 'bcharge') { sfx.stomp(v * 0.6); fx.burst(m.x, (o ? o.y : 0) + 0.3, m.z, 14, [0x8a8070, 0xb0a090], 4, 0.6, 0.2); }
   },
   elem(m) { elemView.apply(m); }, // fire, water and ice on the map changed
+  knock(m) { // something threw me (a ram, a Bonk Wave, a brute's charge, a giant): fast enough, I smash through what is in the way
+    me.vx += m.v[0]; me.vz += m.v[2]; me.vy = Math.max(me.vy, m.v[1]); me.onGround = false; me.grapple = null;
+    S.knockUntil = performance.now() + 1600; S.shake = Math.min(1, S.shake + 0.5); sfx.hurt();
+  },
+  smashfx(m) { if (m.id === S.id) return; fx.burst(m.x, m.y, m.z, 30, [0xd8d0c0, 0x8a8070, 0xffffff], 9, 0.9, 0.24); sfx.crumble(Math.max(0.1, volAt(m.x, m.y, m.z))); }, // somebody smashed through something
+  ram(m) { fx.burst(m.x, m.y, m.z, 36, [0xffffff, 0xffd23f, 0xff8a1f], 12, 0.6, 0.18); sfx.bonk(Math.max(0.15, volAt(m.x, m.y, m.z))); if (m.id === S.id) { S.shake = Math.min(1, S.shake + 0.4); UI.announce('', `🐏 RAMMED at ${Math.round(m.s)} m/s!`, 800); } },
   hz(m) { elemView.burstHazard(m.i); }, // a fuel barrel, hydrant or cryo tank burst
   bolt(m) { elemView.boltWarn(m.x, m.y, m.z, m.ms); if (me.alive && Math.hypot(me.x - m.x, me.z - m.z) < 4) UI.announce('', '⚡ Lightning! Move!', 900); }, // Rainstorm: lightning strikes here in a moment
   bust(m) { // an explosion smashed some bits of the map
@@ -771,7 +783,7 @@ const H = {
     if (n) sfx.crumble(Math.max(0.1, volAt(x, y, z)));
   },
   kill(m) {
-    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -2 ? '🦷' : m.w === -3 ? '💦' : m.w === -4 ? '🧨' : m.w === -6 ? '✨' : m.w === -7 ? '👹' : m.w === -9 ? '🪨' : m.w === -10 ? '🧱' : '⚡'; // ⚡ laser eyes, 🦷 bite, 💦 spit, 🧨 boomer, ✨ a power, 👹 an elite gremlin's fire or shock
+    const icon = WEAPONS[m.w] ? WEAPONS[m.w].icon : m.w === -13 ? '🧱' : m.w === -14 ? '💥' : m.w === -15 ? '🐏' : m.w === -2 ? '🦷' : m.w === -3 ? '💦' : m.w === -4 ? '🧨' : m.w === -6 ? '✨' : m.w === -7 ? '👹' : m.w === -9 ? '🪨' : m.w === -10 ? '🧱' : '⚡'; // ⚡ laser eyes, 🦷 bite, 💦 spit, 🧨 boomer, ✨ a power, 👹 an elite gremlin's fire or shock
     UI.addFeed(m.w === -8 ? `${esc(nameOf(m.v))} got squashed by falling rubble 🧱` : m.k === m.v ? `${esc(nameOf(m.v))} bonked themselves 🤦` : `<b>${esc(nameOf(m.k))}</b> ${icon} ${esc(nameOf(m.v))}`);
     if (m.v === S.id) die(m.k, m.w);
     else {
@@ -1063,7 +1075,11 @@ function updateMe(dt, now) {
     grav: now < me.boosts[2] ? BOOST_MUL[2] : 1,
     hang: true,
     ice: me.onGround && elemView.iceAt(me.x, me.y, me.z, S.world, S.map), // on ice: you slide
+    zip: S.st.zip || 1,
+    smash: mySmash(now), // fast enough: straight through walls, props, roofs and floors
   }, dt);
+  // launched by somebody and slammed into the ground: a crater
+  if (!wasGround && me.onGround && pvy < -18 && now < S.knockUntil) send({ t: 'smash', p: [r2(me.x), r2(me.y), r2(me.z)], v: [r2(me.vx), r2(pvy), r2(me.vz)], g: 1 });
   if (had && !me.grapple) me.grappleReady = now + 350 * S.st.grapple;
   if (wasGround && K.Space && me.vy > 4 && !had) sfx.jump();
   me.duckK += ((me.duck ? 1 : 0) - me.duckK) * Math.min(1, dt * 14);
@@ -1086,6 +1102,18 @@ const basisR = new THREE.Vector3(), basisU = new THREE.Vector3(), dirV = new THR
 // the gun in my hand as I fire it right now (rogue-like modifiers, augments and Frenzy change its numbers)
 const gunNow = now => S.rogue && S.rg ? gunFor(me.cur, S.rg.b, now < me.frenzyUntil) : WEAPONS[me.cur];
 
+// What my smashing looks like right now (see smashStats): the browser goes straight through and tells the server, which breaks it.
+// Launched by somebody, I smash at a lower speed (and it is their hit).
+function mySmash(now) {
+  const st = smashStats(S.rogue && S.rg ? S.rg.b : null), launched = now < S.knockUntil;
+  S.smashMin = launched ? Math.min(st.min, 10) : st.min;
+  return { min: S.smashMin, keep: st.keep,
+    can: s => { const b = S.map.boxes[S.world.idx[s]]; return !!b && !(b.f & 8) && !(b.f & 16); }, // not protected, not the ground
+    hit: (s, sp) => {
+      if (now - (S.smashSent || 0) > 90) { S.smashSent = now; send({ t: 'smash', p: [r2(me.x), r2(me.y), r2(me.z)], v: [r2(me.vx), r2(me.vy), r2(me.vz)] }); }
+      fx.burst(me.x + me.vx * 0.05, me.y + 1, me.z + me.vz * 0.05, 26, [0xd8d0c0, 0x8a8070, 0xffffff], 9, 0.8, 0.22); sfx.crumble(0.8); S.shake = Math.min(1, S.shake + 0.35);
+    } };
+}
 // Rogue-like: use the ability on Q (slot 0) or E (slot 1). The server does the ones that touch other Goobers;
 // the ones that only move me (dash, blink, leap) happen right here so they feel instant.
 function useAbility(s) {
@@ -1301,8 +1329,14 @@ function updateHud(now) {
     }
     if (S.rogue) RUI.hudCooldowns(now, me.abilAt, me.abilCd);
     { // what is protecting or boosting me right now
-      const tag = (WEATHER[S.weather] ? WEATHER[S.weather].icon + ' ' : '') + (now < S.frozenUntil ? '🧊 FROZEN ' : '') + (now < S.wetUntil ? '💧 Wet ' : '') + (me.onGround && S.world && elemView.iceAt(me.x, me.y, me.z, S.world, S.map) ? '⛸️ Slippery ' : '') + (me.safe && now > S.warmEnd + 1600 ? '🛡️ Nothing can hurt you ' : '') + (now < me.frenzyUntil ? `😤 FRENZY ${Math.ceil((me.frenzyUntil - now) / 1000)}s ` : '') + (now < S.chillUntil ? '❄️ Slowed ' : '');
+      const god = S.rogue && S.rg ? S.rg.b.god || 0 : 0;
+      const tag = (god ? GOD.icon[god] + ' ' + GOD.name[god] + ' ' : '') + (WEATHER[S.weather] ? WEATHER[S.weather].icon + ' ' : '') + (now < S.frozenUntil ? '🧊 FROZEN ' : '') + (now < S.wetUntil ? '💧 Wet ' : '') + (me.onGround && S.world && elemView.iceAt(me.x, me.y, me.z, S.world, S.map) ? '⛸️ Slippery ' : '') + (me.safe && now > S.warmEnd + 1600 ? '🛡️ Nothing can hurt you ' : '') + (now < me.frenzyUntil ? `😤 FRENZY ${Math.ceil((me.frenzyUntil - now) / 1000)}s ` : '') + (now < S.chillUntil ? '❄️ Slowed ' : '');
       if (tag !== S.buffHud) { S.buffHud = tag; $('buffs').textContent = tag; }
+    }
+    { // how fast I am going, and whether that is fast enough to smash through things
+      const sp = Math.hypot(me.vx, me.vz, Math.min(0, me.vy)), ok = me.alive && sp >= (S.smashMin || 17);
+      const txt = me.alive && sp > 4 ? (ok ? `💥 SMASH ${Math.round(sp)} m/s` : `💨 ${Math.round(sp)} m/s`) : '';
+      if (txt !== S.speedHud) { S.speedHud = txt; $('speedo').textContent = txt; $('speedo').classList.toggle('hidden', !txt); $('speedo').classList.toggle('smash', ok); }
     }
     { // standing at a gamble machine: say what F does and what it costs
       const mc = S.rogue && me.alive && S.rg ? nearMachine() : null;

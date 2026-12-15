@@ -212,3 +212,7 @@ table.sc tr.win td:first-child::after { content: " 👑"; }
 #health.heal .bar { animation: healGlow .6s ease-out; } @keyframes healGlow { 0% { box-shadow: 0 0 0 4px #5be04a; } 100% { box-shadow: 0 0 0 0 transparent; } }
 #useHint { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); padding: 8px 16px; border-radius: 12px; background: rgba(43, 27, 75, 0.8); color: #ffd23f; font-weight: 900; font-size: 18px; white-space: nowrap; pointer-events: none; }
 #buffs { position: absolute; left: 18px; bottom: 102px; font-weight: 900; font-size: 18px; color: #fff; text-shadow: 0 2px 0 var(--ink); }
+
+/* speed meter: lights up when you are fast enough to smash through walls */
+#speedo { position: absolute; left: 50%; top: 54%; transform: translateX(-50%); font-weight: 900; font-size: 15px; color: #fff; text-shadow: 0 2px 0 var(--ink); pointer-events: none; }
+#speedo.smash { color: #ffd23f; font-size: 19px; animation: gamblePulse .2s ease-in-out infinite alternate; }

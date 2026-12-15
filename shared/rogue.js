@@ -100,6 +100,7 @@ export const AUGMENTS = {
   gift: { name: 'Parting Gift', icon: '🎁', desc: 'You explode when you get bonked (bigger with every stack)' },
   ready: { name: 'Fidgety', icon: '🌀', desc: 'All abilities are ready 20% sooner' },
   hunter: { name: 'Gremlin Hunter', icon: '🏹', desc: '+40% damage to gremlins and giants' },
+  ram: { name: 'Battering Ram', icon: '🐏', desc: 'Smashing through walls at speed costs you no health, and every smash or ram knocks out a shockwave: 30 damage within 4 m (+15 per stack). Rams hit 30% harder' },
   demo: { name: 'Demolisher', icon: '🏗️', desc: 'Your bullets wear the map down 50% faster and your blasts dig 40% bigger holes' },
 };
 // ---- powers: "WHEN this happens, DO that" ----
@@ -122,13 +123,14 @@ export const POWERS = {
   momentum: { name: 'Momentum', icon: '🏎️', tag: 'body', desc: 'Your guns do up to +50% damage the faster you are moving (full bonus at 22 m/s)', per: '+25% more' },
   berserk: { name: 'Last Laugh', icon: '😡', tag: 'body', desc: 'Your guns do up to +60% damage the lower your health is', per: '+30% more' },
   soul: { name: 'Soul Jar', icon: '🫙', tag: 'show', desc: 'Each bonk adds a charge (up to 8): +5% gun damage each. You glow more with every charge. Getting bonked empties the jar', per: '+4 charges' },
+  slip: { name: 'Slipstream', icon: '💨', tag: 'body', desc: '+8% top speed and +12% grapple pull, you can smash and ram at 1.5 m/s less, and smashing through things no longer slows you down', per: '+8% speed, +12% pull, 1.5 m/s less' },
   rubble: { name: 'Rubble Rain', icon: '🪨', tag: 'show', desc: 'Whenever you break a piece of the map, chunks fly out and hit enemies within 4 m for 16 damage', per: '+10 damage and +1 m' },
   hoard: { name: 'Dragon Hoard', icon: '🐉', tag: 'show', desc: 'Your guns do +1% damage for every 25 gold you are holding (up to +60%)', per: '+1% per 25 gold (and +30% cap)' },
 };
 // ---- classes: picked once, in the shop before round 3 ----
 export const CLASSES = {
-  bruiser: { name: 'Bruiser', icon: '🛡️', desc: '+40 max health and you take 15% less damage. Body powers (Orbitals, Meteor Landing, Static Field) are 50% stronger.' },
-  speedster: { name: 'Speedster', icon: '🏃', desc: 'Run 15% faster with one extra air hop. Momentum counts double and your grapple reloads twice as fast.' },
+  bruiser: { name: 'Bruiser', icon: '🛡️', desc: '+40 max health and you take 15% less damage. Body powers (Orbitals, Meteor Landing, Static Field) are 50% stronger. Smashing through walls costs half the health and your rams hit 40% harder.' },
+  speedster: { name: 'Speedster', icon: '🏃', desc: 'Run 15% faster with one extra air hop. Momentum counts double, your grapple reloads twice as fast and pulls 10% harder, and you smash through walls at 3 m/s less with 30% harder rams.' },
   pyro: { name: 'Elementalist', icon: '🧪', desc: 'Fire, frost and lightning powers are 40% stronger and last 50% longer, and the fire, water and ice you leave on the map is 40% more. Your hits can burn even without Hot Shots.' },
   sharp: { name: 'Sharpshooter', icon: '🎯', desc: '+20% gun damage, +10% lucky hits on every gun, and headshots do double damage instead of 1.5x.' },
   wizard: { name: 'Wizard', icon: '🧙', desc: 'Abilities are ready 25% sooner and 25% stronger, and every ability use sets off a small nova.' },
@@ -220,21 +222,36 @@ export function addMod(list, k, limit) {
 
 // The Goober's own numbers after augments and map bonuses.
 export function bodyStats(b) {
-  if (!b) return { maxHp: MAX_HP, speed: 1, jump: 1, dmg: 1, rate: 1, gold: 1, airJumps: 0, abilCd: 1, taken: 1, head: 1.5, grapple: 1 };
-  const s = b.stats, n = k => augCount(b, k);
+  if (!b) return { maxHp: MAX_HP, speed: 1, jump: 1, dmg: 1, rate: 1, gold: 1, airJumps: 0, abilCd: 1, taken: 1, head: 1.5, grapple: 1, zip: 1 };
+  const s = b.stats, n = k => augCount(b, k), god = b.god || 0, slip = powCount(b, 'slip');
   return {
-    maxHp: Math.max(40, MAX_HP + s[0] * 6 + n('tank') * 35 - n('glass') * 25 + lv(b, 'bruiser', 0, 40, 70)),
-    speed: Math.min(RG.cap.speed, (1 + s[1] * 0.02) * Math.pow(1.12, n('swift')) * lv(b, 'speedster', 1, 1.15, 1.25)),
-    jump: 1 + s[4] * 0.03,
-    dmg: (1 + s[2] * 0.03) * Math.pow(1.35, n('glass')) * lv(b, 'sharp', 1, 1.2, 1.35),
+    maxHp: Math.max(40, MAX_HP + s[0] * 6 + n('tank') * 35 - n('glass') * 25 + lv(b, 'bruiser', 0, 40, 70) + GOD.hp[god]),
+    speed: Math.min(RG.cap.speed * GOD.cap[god], (1 + s[1] * 0.02) * Math.pow(1.12, n('swift')) * lv(b, 'speedster', 1, 1.15, 1.25) * (1 + 0.08 * slip) * GOD.speed[god]),
+    jump: (1 + s[4] * 0.03) * GOD.jump[god],
+    dmg: (1 + s[2] * 0.03) * Math.pow(1.35, n('glass')) * lv(b, 'sharp', 1, 1.2, 1.35) * GOD.dmg[god],
     rate: 1 + s[3] * 0.03,
     gold: 1 + 0.4 * n('greed') + lv(b, 'tycoon', 0, 0.5, 0.9) + (b.myth === 'midas' ? 1 : 0),
-    airJumps: n('hops') + lv(b, 'speedster', 0, 1, 2),
+    airJumps: n('hops') + lv(b, 'speedster', 0, 1, 2) + god,
     abilCd: Math.pow(0.8, n('ready')) * lv(b, 'wizard', 1, 0.75, 0.6),
     taken: lv(b, 'bruiser', 1, 0.85, 0.75),        // share of damage that gets through
     head: lv(b, 'sharp', 1.5, 2, 2.5),            // headshot multiplier
     grapple: lv(b, 'speedster', 1, 0.5, 0.3),     // grapple reload time
+    zip: (1 + 0.12 * slip) * lv(b, 'speedster', 1, 1.1, 1.2) * GOD.zip[god], // how hard the grapple pulls (top zip speed)
   };
+}
+// The last two rounds of a rogue-like match make everyone a god: round 6 DEMIGOD (god 1), round 7 ALMIGHTY (god 2).
+export const GOD = {
+  name: ['', 'DEMIGOD', 'ALMIGHTY'], icon: ['', '⚡', '👑'],
+  hp: [0, 40, 80], speed: [1, 1.2, 1.35], cap: [1, 1.2, 1.35], jump: [1, 1.3, 1.5], dmg: [1, 1.15, 1.3], zip: [1, 1.15, 1.3],
+};
+// Smashing and ramming: moving at least `min` m/s you smash through walls, roofs and floors (losing `self` health and keeping
+// `keep` of your speed each time) and ram anything you run into (damage times `ram`). wave = a Battering Ram shockwave's damage.
+export function smashStats(b) {
+  const n = k => (b ? augCount(b, k) : 0), p = k => (b ? powCount(b, k) : 0), god = b ? b.god || 0 : 0, L = (k, a, c, d) => (b ? lv(b, k, a, c, d) : a);
+  const min = 17 - n('swift') - 1.5 * p('momentum') - 1.5 * p('slip') - L('speedster', 0, 3, 5) - [0, 4, 7][god];
+  const self = n('ram') ? 0 : 10 * Math.pow(0.75, n('tank')) * L('bruiser', 1, 0.5, 0.25) * [1, 0.3, 0][god];
+  const ram = (1 + 0.4 * p('momentum')) * L('bruiser', 1, 1.4, 1.8) * L('speedster', 1, 1.3, 1.6) * [1, 2, 3][god] * (1 + 0.3 * n('ram'));
+  return { min: Math.max(8, min), self, ram, keep: p('slip') ? 1 : 0.8, wave: n('ram') ? 30 + 15 * (n('ram') - 1) : 0 };
 }
 
 // Gun number w as this Goober actually fires it. frenzy = the Frenzy ability is running.
