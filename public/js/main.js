@@ -1054,7 +1054,7 @@ function updateMe(dt, now) {
   const l = Math.hypot(wx, wz);
   if (l > 1) { wx /= l; wz /= l; }
 
-  // grapple: hold to zip, let go to drop, jump to hop off
+  // grapple: hold to swing on the rope (it slowly reels in), WASD pumps the swing, let go to fly off, jump to hop off
   const wantG = S.locked && (mouse.r || K.ShiftLeft || (!S.rogue && K.KeyE)); // in rogue-like mode E is an ability key
   const gStart = !!me.grapple; S.wishX = wx; S.wishZ = wz;
   if (wantG && !me.grapple && !me.gHeld && now >= me.grappleReady) {

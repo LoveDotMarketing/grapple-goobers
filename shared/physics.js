@@ -8,8 +8,12 @@ export const DUCK_H = 1.1, DUCK_EYE = 0.62, DUCK_SPEED = 0.5, SLIDE_MIN = 10.5, 
 // wall jump: push away from the wall, speed upwards, seconds before the next one, how close the wall must be
 export const WALL_PUSH = 8, WALL_UP = 9.5, WALL_CD = 0.45, WALL_REACH = 0.32;
 export const ICE_GRIP = 1.4; // how quickly you can change speed on ice (on ground it is 12)
-export const SMASH_FALL = 20;
-export const MAX_SPEED = 120; // nobody ever moves faster than this (m/s) // falling at least this fast (or 1.3 x your smash speed, if more) crashes through a roof or floor
+export const SMASH_FALL = 20; // falling at least this fast (or 1.3 x your smash speed, if more) crashes through a roof or floor
+export const MAX_SPEED = 120; // nobody ever moves faster than this (m/s)
+// the grapple rope: gravity on the rope (share of normal), how fast it reels in while held (m/s), how hard it pulls you
+// towards the hook (m/s per s), how much WASD pumps the swing (m/s per s) up to what speed, the fastest it draws you in
+// to its length, and how quickly a swing settles once you are close to the hook (so you end up hanging there)
+export const ROPE = { grav: 0.6, reel: 8, pull: 8, pump: 8, pumpMax: 20, snap: 10, near: 4, settle: 2.5 };
 const EPS = 0.001;
 
 // Box flags (map.boxes[i].f): 1 = decoration (no collision), 2 = glows (unlit), 4 = gone (blown up),
@@ -278,14 +282,31 @@ export function stepPlayer(w, p, inp, dt) {
   if (p.grapple) {
     const g = p.grapple, dx = g.x - p.x, dy = g.y - (p.y + 1.1), dz = g.z - p.z, d = Math.hypot(dx, dy, dz);
     p.grappleT += dt;
-    if (p.grappleT > 7) p.grapple = null;
+    if (p.grappleT > 10) p.grapple = null; // (long enough for a good swing)
     else if (d < 1.4) {
       if (inp.hang) { p.vx = p.vy = p.vz = 0; } else p.grapple = null;
     } else {
-      const k = Math.min(1, 7 * dt), s = Math.min(ZIP * (inp.zip || 1), 6 + d * 6);
-      p.vx += (dx / d * s - p.vx) * k; p.vy += (dy / d * s - p.vy) * k; p.vz += (dz / d * s - p.vz) * k;
+      // A ROPE: gravity pulls you down (lighter than normal), the rope stops you going further than its length but lets
+      // you swing freely around the hook (round corners and pillars), WASD pumps the swing, and while you hold on the rope
+      // slowly reels in with a light pull towards the hook. Letting go keeps every bit of the swing's speed.
+      const zip = inp.zip || 1;
+      if (p.ropeG !== g) { p.ropeG = g; p.ropeL = d; if (p.onGround && dy > 2) { p.vy = Math.max(p.vy, 6); p.onGround = false; } } // just hooked on: the rope is as long as the distance (and from the ground it hops you up into the swing)
+      p.ropeL = Math.max(1.2, Math.min(p.ropeL, d) - ROPE.reel * zip * dt);
+      const ux = dx / d, uy = dy / d, uz = dz / d; // towards the hook
+      p.vy -= GRAV * ROPE.grav * (inp.grav || 1) * dt;
+      if (p.vx * inp.wx + p.vz * inp.wz < ROPE.pumpMax) { p.vx += inp.wx * ROPE.pump * dt; p.vz += inp.wz * ROPE.pump * dt; } // pumping helps, but cannot spin you up forever
+      p.vx += ux * ROPE.pull * zip * dt; p.vy += uy * ROPE.pull * zip * dt; p.vz += uz * ROPE.pull * zip * dt;
+      const toward = p.vx * ux + p.vy * uy + p.vz * uz;
+      if (d >= p.ropeL - 0.02 && toward < 0) { p.vx -= ux * toward; p.vy -= uy * toward; p.vz -= uz * toward; } // taut: no moving away, only round
+      if (d > p.ropeL) { // reeled in: drawn up to the new length (as a speed towards the hook, not an extra kick every frame)
+        const want = Math.min(ROPE.snap * zip, (d - p.ropeL) * 6), now2 = p.vx * ux + p.vy * uy + p.vz * uz;
+        if (now2 < want) { p.vx += ux * (want - now2); p.vy += uy * (want - now2); p.vz += uz * (want - now2); }
+      }
+      if (d < ROPE.near) { const k = Math.max(0, 1 - (ROPE.near - d) * ROPE.settle * dt); p.vx *= k; p.vy *= k; p.vz *= k; } // nearly there: calm down
+      const sp = Math.hypot(p.vx, p.vy, p.vz), cap = ZIP * zip * 1.2;
+      if (sp > cap) { const k = cap / sp; p.vx *= k; p.vy *= k; p.vz *= k; }
     }
-  }
+  } else p.ropeG = null;
   if (!p.grapple) {
     if (p.onGround) {
       let sp = Math.hypot(p.vx, p.vz);
