@@ -30,6 +30,8 @@ function pdmg(G, api, e, t, amt, now) {
 }
 function blast(G, api, e, x, y, z, R, dmg, now, c) {
   api.cast({ t: 'pboom', x: r1(x), y: r1(y), z: r1(z), r: r1(R), c });
+  if (c !== 5) Elem.blastElements(G, x, y, z, R); // power blasts throw water about and shatter ice too
+  if (c === 1) for (let k = 0; k < 3; k++) { const a = Math.random() * 6.28, d = Math.random() * R * 0.6; Elem.addFire(G, x + Math.cos(a) * d, y, z + Math.sin(a) * d, 30, e.id); } // Fireworks: burning embers rain down
   // power blasts break the map too. One centred on its owner (Show-off, Phoenix) clears the walls around them but keeps their floor.
   if (api.hole && c !== 5) api.hole(x, y, z, c === 2 ? 0.9 : Math.min(3.2, R * (c === 4 ? 0.34 : 0.3)), c === 3 && Math.hypot(e.x - x, e.z - z) < 0.3 && Math.abs(e.y + 0.9 - y) < 0.3, e.id);
   for (const t of foesNear(G, e, x, y, z, R)) {
@@ -38,7 +40,7 @@ function blast(G, api, e, x, y, z, R, dmg, now, c) {
   }
 }
 function setBurn(G, api, e, t, dps, now) {
-  Elem.addFire(G, t.x, t.y + 0.3, t.z, 9 * Elem.elemK(e), e.id); // fire lands where they stand (it stays and spreads on wood)
+  Elem.addFire(G, t.x, t.y + 0.3, t.z, 26 * Elem.elemK(e), e.id); // fire lands where they stand (it stays and spreads on wood)
   if (now < (t.wetUntil || 0)) return; // wet: will not catch fire
   const until = now + 3000 * dur(e);
   if (!(t.burnUntil > now) || dps >= (t.burnDps || 0)) { t.burnDps = dps; t.burnBy = e.id; }
@@ -46,7 +48,7 @@ function setBurn(G, api, e, t, dps, now) {
   t.burnUntil = until; t.burnAcc = t.burnAcc || 0;
 }
 function setChill(G, api, e, t, ms, now) {
-  Elem.addIce(G, t.x, t.y + 0.3, t.z, 14 * Elem.elemK(e), api); // and the floor under them ices over (enough ice patches up damage nearby)
+  Elem.addIce(G, t.x, t.y + 0.3, t.z, 30 * Elem.elemK(e), api); // and the floor under them ices over (enough ice patches up damage nearby)
   if (!(t.chillUntil > now + 1000)) api.cast({ t: 'status', id: t.id, k: 'chill', ms });
   t.chillUntil = now + ms;
 }

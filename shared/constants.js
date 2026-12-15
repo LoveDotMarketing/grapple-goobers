@@ -75,3 +75,10 @@ export const SPIT = { speed: 13, grav: 5, life: 4 };
 
 export const PART_COUNT = 12; // how many heads / torsos / legs exist
 export const MAX_HP = 100;
+
+// Every round has weather (see server/hazards.js): it changes how fire, water and ice behave all round.
+export const WEATHER = {
+  rain: { name: 'Rainstorm', icon: '🌧️', desc: 'Puddles everywhere, and lightning strikes near you every few seconds. Stay out of the water!' },
+  heat: { name: 'Heatwave', icon: '🔥', desc: 'Wooden things catch fire, explosions leave flames, and ice melts fast.' },
+  snow: { name: 'Blizzard', icon: '❄️', desc: 'Snow ices the streets over (you slide!) and puddles freeze solid.' },
+};

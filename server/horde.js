@@ -134,6 +134,7 @@ function boom(G, m, api, byId) {
   m.boomed = true;
   api.cast({ t: 'hboom', x: r1(m.x), y: r1(cy), z: r1(m.z), r: R });
   if (api.hole) api.hole(m.x, cy, m.z, R * 0.42, false, 0); // and a crater
+  if (api.blastEl) api.blastEl(m.x, cy, m.z, R, m.aff & A.burning ? m.id : -1); // throws water about, shatters ice (a Burning one leaves fire)
   for (const e of [...G.ents.values()]) {
     if (!e.alive) continue;
     const dx = e.x - m.x, dy = e.y + 0.9 - cy, dz = e.z - m.z, d = Math.hypot(dx, dy, dz);

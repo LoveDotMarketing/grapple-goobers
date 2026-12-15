@@ -184,6 +184,24 @@ Fire, water and ice lie on the map in 2 m squares (on any floor: streets, roofs,
 | Enough ice lands right by something that was blown up | The broken bits are patched back with ice blocks: walk on them, they melt later into water |
 | An explosion goes off | It throws water out, shatters ice, and blows small fires out |
 
+**Every round has weather** (announced a few seconds in, and shown by the icon above your health):
+
+| Weather | What happens all round |
+| --- | --- |
+| 🌧️ Rainstorm | Rain leaves puddles on streets and roofs (they run into craters), fire dies faster, and every few seconds lightning strikes near someone - a ring of sparks warns you a second before. It electrifies any puddle it hits |
+| 🔥 Heatwave | Wooden things around the map catch fire, explosions leave bigger flames, ice melts and water dries fast |
+| ❄️ Blizzard | Snow ices the streets over (everyone slides), puddles freeze solid, fire struggles |
+
+**Hazards on every map** - shoot them or blow them up:
+
+| Hazard | What it does |
+| --- | --- |
+| 🛢️ Fuel barrel (red with yellow bands) | Explodes and leaves a pool of fire; barrels next to it go off too |
+| 🚒 Fire hydrant | Gushes water for 9 seconds: puts fires out, floods the street, and the water conducts lightning |
+| 🧊 Cryo tank (glowing blue) | Bursts into ice: freezes the ground, chills anyone close, patches up damage nearby |
+
+Every explosion also leaves scorch flames behind (wood nearby catches), and power blasts throw water about and shatter ice.
+
 What it does to you (and bots and gremlins):
 
 - **Fire** sets you alight.
@@ -192,7 +210,8 @@ What it does to you (and bots and gremlins):
 - **Ice is slippery:** Goobers and bots slide (slow to get going, slow to stop); gremlins stumble along at 60% speed.
 - **Electrified water** zaps anyone standing in it.
 
-Where it comes from: Hot Shots, Dragon's Breath, Napalm and Comet Trail leave real fire; Brain Freeze and Cryo Rounds ice the
+Where else it comes from: Hot Shots, Dragon's Breath, Napalm and Comet Trail leave real fire; Fireworks rains burning embers;
+a Phoenix rises in a ring of fire; Brain Freeze and Cryo Rounds ice the
 floor where they hit; every kind of lightning runs through water; Burning and Frosty gremlins and giants leave fire or ice in
 their footsteps and Shocking ones electrify water they stand in; the sewer channels and pools are real water. Elementalists
 leave 40% more (70% once upgraded). Two new abilities:

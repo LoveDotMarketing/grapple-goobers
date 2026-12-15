@@ -10,6 +10,7 @@ import { generateMap } from './shared/mapgen.js';
 import { World, stepProjectile, rayBox, PR, PH, EYE, DUCK_H, F_DECO, F_GONE, F_SAFE } from './shared/physics.js';
 import { initDestruct, carve, crater, chip, flushDestruct, navTick } from './server/destruct.js';
 import * as Elem from './server/elements.js';
+import * as Hz from './server/hazards.js';
 import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from './shared/constants.js';
 import { NavGrid, initBot, updateBot, botHurt, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
@@ -294,7 +295,7 @@ function roundMsg(e) {
   const now = Date.now();
   return {
     t: 'round', n: G.round, of: G.rounds, map: G.map, guns: G.settings.guns, gun: G.roundGun, saved: !!G.savedId,
-    gone: G.gone, mode: G.mode, fx: G.fx, rg: G.rogue, gold2: G.rogue && G.gold2, ffa: G.ffa, kind: G.rogue ? roundKind(G.round) : '', boss: G.mode === 'boss' && G.mobs[0] ? G.mobs[0].kind : -1, giants: G.mode === 'boss' ? G.mobs.filter(o => !o.mini && o.horde === undefined).length : 0,
+    gone: G.gone, weather: G.weather, hz: Hz.hazardList(G), mode: G.mode, fx: G.fx, rg: G.rogue, gold2: G.rogue && G.gold2, ffa: G.ffa, kind: G.rogue ? roundKind(G.round) : '', boss: G.mode === 'boss' && G.mobs[0] ? G.mobs[0].kind : -1, giants: G.mode === 'boss' ? G.mobs.filter(o => !o.mini && o.horde === undefined).length : 0,
     ms: Math.max(0, G.endsAt - now), warm: Math.max(0, G.warmUntil - now),
     pickups: G.pickups.map(p => [p.k, p.t, p.x, p.y, p.z, p.on ? 1 : 0]),
     you: { x: e.x, y: e.y, z: e.z, yaw: e.yaw, inv: e.inv, cur: e.cur },
@@ -363,6 +364,7 @@ function nextRound() {
   // the map can be broken now; what collectibles stand on (and where letters turn up) cannot
   initDestruct(G, G.pickups.filter(p => p.y > -40 && !p.drop).map(p => ({ x: p.x, y: p.y, z: p.z })));
   Elem.initElements(G); // fire, water and ice on the map
+  Hz.startHazards(G, G.pickups.filter(p => p.y > -40), Date.now()); // this round's weather, and barrels / hydrants / cryo tanks
   G.projs = []; G.votes = new Map();
   const now = Date.now();
   G.warmUntil = now + 4000; G.endsAt = G.warmUntil + s.minutes * 60000;
@@ -490,6 +492,7 @@ function damage(e, byId, amt, w) {
       e.phoenixAt = now + 45000; e.hp = bodyStats(e.rg).maxHp; e.safeUntil = now + 1500; e.burnUntil = 0;
       cast({ t: 'abil', id: e.id, k: 'phoenix' });
       Powers.publicBlast(G, mobApi, e, e.x, e.y + 0.9, e.z, 7, 90, now, 4);
+      for (let k = 0; k < 8; k++) { const a = k * 0.785; Elem.addFire(G, e.x + Math.cos(a) * 3.2, e.y + 0.5, e.z + Math.sin(a) * 3.2, 80, e.id); } // a ring of fire around the reborn Phoenix
     }
     if (e.hp <= 0 && e.usedSecond < augCount(e.rg, 'second')) { e.usedSecond++; e.hp = 1; e.safeUntil = now + 2000; cast({ t: 'abil', id: e.id, k: 'second' }); } // Second Wind
   }
@@ -541,6 +544,8 @@ function explode(p) {
   // blow a crater in whatever is there (the bigger the blast, the bigger the hole); Bonk Wave only clears walls around you
   Elem.blastElements(G, p.x, p.y, p.z, W.radius); // water is thrown out, ice shatters, small fires are blown out
   blastHole(p.x, p.y, p.z, W.radius, p.by, p.crater, p.ring);
+  if (!p.ring) Elem.addFire(G, p.x, p.y, p.z, G.weather === 'heat' ? 70 : 38, p.by); // scorch: a blast leaves flames (wood nearby catches)
+  Hz.blastHazards(G, p.x, p.y, p.z, W.radius, p.by, Date.now()); // barrels, hydrants and cryo tanks in reach go off
   const owner = G.ents.get(p.by); // a bot's rockets and grenades hit as softly as its difficulty says
   const botMul = owner && owner.bot ? (SKILLS[G.settings.skill] || SKILLS.normal).dmg : 1;
   for (const e of [...G.ents.values()]) {
@@ -619,6 +624,7 @@ function botFire(b, sk, now) {
       if (t >= 0 && t < tb) { tb = t; he = m; }
     }
     ends.push([r2(ox + d[0] * tb), r2(oy + d[1] * tb), r2(oz + d[2] * tb)]);
+    if (!he && Hz.shootHazard(G, [ox, oy, oz], d, tb, W.dmg * sk.dmg, b.id, Date.now(), elemApi)) continue;
     if (!he && wall && wall.t < W.range) chip(G, wall.x + d[0] * 0.08, wall.y + d[1] * 0.08, wall.z + d[2] * 0.08, W.dmg * sk.dmg);
     if (he) hits.set(he, (hits.get(he) || 0) + W.dmg * sk.dmg * (W.crit && Math.random() < W.crit ? 2 : 1));
   }
@@ -632,6 +638,7 @@ function chipShots(e, W, o, ends) {
   for (const p of ends) {
     const dx = p[0] - o[0], dy = p[1] - o[1], dz = p[2] - o[2], d = Math.hypot(dx, dy, dz);
     if (!(d > 0.2) || d > (W.range || 120) + 2) continue;
+    if (Hz.shootHazard(G, o, [dx / d, dy / d, dz / d], d, W.dmg, e.id, Date.now(), elemApi)) continue; // shot a barrel, hydrant or cryo tank
     if (chip(G, p[0] + dx / d * 0.08, p[1] + dy / d * 0.08, p[2] + dz / d * 0.08, k)) rubbleRain(e, p[0], p[1], p[2], 1);
   }
 }
@@ -663,6 +670,8 @@ const elemApi = {
   damage: (e, by, amt, w) => damage(e, by, amt, w),
   hurtMob: (m, by, amt, w) => hurtMob(G, m, by, amt, w, mobApi),
   occupied: r => destructApi.occupied(r),
+  explode: p => explode(p),
+  hole: (x, y, z, r, ring, by) => mapHole(x, y, z, r, ring, by),
   // may fire / electrified water made by `owner` hurt t? Your own never hurts you; Goobers' hurts gremlins (and other Goobers in
   // a fight between Goobers); gremlins' and giants' hurt Goobers only; nobody's (0) hurts everyone
   hits(owner, t) {
@@ -691,6 +700,7 @@ const mobApi = {
   hole: (x, y, z, r, ring, by) => mapHole(x, y, z, r, ring, by), // break the map (power blasts, lightning, giants, gremlins)
   occupied: r => destructApi.occupied(r), // is anyone standing in this box? (ice never freezes somebody inside)
   fire: (x, y, z, amt, by) => Elem.addFire(G, x, y, z, amt, by),
+  blastEl: (x, y, z, r, fireBy) => { Elem.blastElements(G, x, y, z, r); if (fireBy >= 0) Elem.addFire(G, x, y, z, 80, fireBy); Hz.blastHazards(G, x, y, z, r, 0, Date.now()); },
   ice: (x, y, z, amt) => Elem.addIce(G, x, y, z, amt, mobApi),
   zapped: (t, by) => Elem.zapped(G, t, by, elemApi), // lightning hit t: electrify their water; returns the damage multiplier (wet: 1.5)
   // a giant throws a chunk of building from (x, y, z) to land at (tx, ty, tz): it bursts on whatever it touches
@@ -977,6 +987,7 @@ function tickRoom(now, dt) {
         if (e.rgDirty && now - (e.rgAt || 0) > 400) { e.rgAt = now; sendRg(e); }
       }
     }
+    if (G.elem && live) Hz.tickHazards(G, now, elemApi); // weather, gushing hydrants, hazards set off by blasts
     if (G.elem) Elem.tickElements(G, now, elemApi); // fire, water and ice (a few times a second)
     flushDestruct(G, now, destructApi); // send what got broken this tick, land what has been falling
     navTick(G); // bots and gremlins learn about new holes (only where something changed, a few tiles a tick)

@@ -1,7 +1,7 @@
 // Grapple Goobers - browser game client.
 import * as THREE from 'three';
 import { World, stepPlayer, stepProjectile, rayBox, EYE, GRAPPLE_RANGE, DUCK_H, DUCK_EYE } from '/shared/physics.js';
-import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE, HORDE, SPIT, GREM_SIZE, affixList, gremName } from '/shared/constants.js';
+import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MINI_SCALE, HORDE, SPIT, GREM_SIZE, affixList, gremName, WEATHER } from '/shared/constants.js';
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { HordeView } from './horde.js';
 import * as RUI from './rogue.js';
@@ -476,6 +476,7 @@ function startRound(m) {
   for (const id of ['lobby', 'roundEnd', 'final', 'dead', 'shop']) UI.show(id, false);
   UI.show('hud');
   S.rogue = !!m.rg; S.ffa = !!m.ffa; S.kind = m.kind || '';
+  S.weather = m.weather || ''; // this round's weather: the hazards and weather are set up once the map is built (see below)
   if (!S.rogue) { S.rg = null; S.st = bodyStats(null); }
   UI.setMaxHp(S.st.maxHp); UI.show('rgHud', S.rogue); if (S.rogue) RUI.hudBuild(S);
   me.abilAt = [0, 0]; me.frenzyUntil = 0; S.status.clear(); elemView.clear(); S.wetUntil = 0; S.frozenUntil = 0; S.portals.length = 0; for (const q of S.holes) if (q.mesh) scene.remove(q.mesh); S.holes.length = 0; S.chillUntil = 0;
@@ -488,6 +489,9 @@ function startRound(m) {
   for (const r of S.players.values()) { r.alive = false; r.fresh = true; r.g.visible = false; r.rope.visible = false; if (r.rag) endRag(r); }
   if (myBody.rag) endRag(myBody);
   for (const i of m.gone || []) { S.world.removeBox(i); S.wm.hide(i); } // bits already blown up before you joined
+  elemView.setHazards(m.hz); elemView.setWeather(m.weather); // fuel barrels, hydrants, cryo tanks; rain, snow or heat
+  const WXI = WEATHER[m.weather];
+  if (WXI && m.n !== S.wxShown) { S.wxShown = m.n; setTimeout(() => { if (S.weather === m.weather) { UI.announce(`${WXI.icon} ${WXI.name}`, WXI.desc, 4000); UI.addFeed(`${WXI.icon} <b>${WXI.name}</b> this round`); } }, 5500); }
   const now = performance.now();
   S.roundEnd = now + m.ms; S.warmEnd = now + m.warm; S.guns = m.guns; S.roundGun = m.gun; S.lastCount = -1; S.lastSec = -1;
   placeMe(m.you);
@@ -745,6 +749,8 @@ const H = {
     else if (m.k === 'bcharge') { sfx.stomp(v * 0.6); fx.burst(m.x, (o ? o.y : 0) + 0.3, m.z, 14, [0x8a8070, 0xb0a090], 4, 0.6, 0.2); }
   },
   elem(m) { elemView.apply(m); }, // fire, water and ice on the map changed
+  hz(m) { elemView.burstHazard(m.i); }, // a fuel barrel, hydrant or cryo tank burst
+  bolt(m) { elemView.boltWarn(m.x, m.y, m.z, m.ms); if (me.alive && Math.hypot(me.x - m.x, me.z - m.z) < 4) UI.announce('', '⚡ Lightning! Move!', 900); }, // Rainstorm: lightning strikes here in a moment
   bust(m) { // an explosion smashed some bits of the map
     if (!S.world || !S.map) return;
     let n = 0, x = 0, y = 0, z = 0;
@@ -1270,7 +1276,7 @@ function updateHud(now) {
     }
     if (S.rogue) RUI.hudCooldowns(now, me.abilAt, me.abilCd);
     { // what is protecting or boosting me right now
-      const tag = (now < S.frozenUntil ? '🧊 FROZEN ' : '') + (now < S.wetUntil ? '💧 Wet ' : '') + (me.onGround && S.world && elemView.iceAt(me.x, me.y, me.z, S.world, S.map) ? '⛸️ Slippery ' : '') + (me.safe && now > S.warmEnd + 1600 ? '🛡️ Nothing can hurt you ' : '') + (now < me.frenzyUntil ? `😤 FRENZY ${Math.ceil((me.frenzyUntil - now) / 1000)}s ` : '') + (now < S.chillUntil ? '❄️ Slowed ' : '');
+      const tag = (WEATHER[S.weather] ? WEATHER[S.weather].icon + ' ' : '') + (now < S.frozenUntil ? '🧊 FROZEN ' : '') + (now < S.wetUntil ? '💧 Wet ' : '') + (me.onGround && S.world && elemView.iceAt(me.x, me.y, me.z, S.world, S.map) ? '⛸️ Slippery ' : '') + (me.safe && now > S.warmEnd + 1600 ? '🛡️ Nothing can hurt you ' : '') + (now < me.frenzyUntil ? `😤 FRENZY ${Math.ceil((me.frenzyUntil - now) / 1000)}s ` : '') + (now < S.chillUntil ? '❄️ Slowed ' : '');
       if (tag !== S.buffHud) { S.buffHud = tag; $('buffs').textContent = tag; }
     }
     { // standing at a gamble machine: say what F does and what it costs
@@ -1316,6 +1322,7 @@ function frame(now) {
   updateProjs(dt);
   for (const p of S.pickups) p.update(t);
   elemView.update(dt, t);
+  elemView.updateWeather(dt, camera.position.x, camera.position.y, camera.position.z);
   fx.update(dt);
   S.wm.update(t);
   updateCamera(dt, now, t);

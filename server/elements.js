@@ -22,15 +22,16 @@ import { lv } from '../shared/rogue.js';
 export const elemK = e => (e && e.rg ? lv(e.rg, 'pyro', 1, 1.4, 1.7) : 1);
 
 export const CELL = 2;
-const MAX_CELLS = 900, TICK_MS = 250;
-const RATE = { fireFade: 7, fireFuel: 12, boil: 55, smother: 120, freeze: 18, thaw: 14, iceMelt: 1.6, waterDry: 1.1, flow: 0.4, wood: 30, eat: 0.12 };
-export const THR = { burn: 18, wet: 15, slip: 20, repair: 55 };
+const MAX_CELLS = 1600, TICK_MS = 250;
+const RATE = { fireFade: 3.5, fireFuel: 12, boil: 55, smother: 120, freeze: 18, thaw: 14, iceMelt: 1.6, waterDry: 1.1, flow: 0.4, wood: 30, eat: 0.12, snowFreeze: 8 };
+export const THR = { burn: 14, wet: 15, slip: 20, repair: 55 };
 const r1 = v => Math.round(v * 10) / 10;
 const q5 = v => Math.round(v / 5) * 5;
 
 export function initElements(G) {
   const B = G.map.boxes;
-  G.elem = { cells: new Map(), tickAt: 0, ice: [], wood: new Map(), ev: [], repairAt: 0, nat: [], natShock: [], full: true };
+  G.elem = { cells: new Map(), tickAt: 0, ice: [], wood: new Map(), ev: [], repairAt: 0, nat: [], natShock: [], full: true,
+    wx: { fade: 1, melt: 1, dry: 1, snow: false } }; // the round's weather changes how fast fire fades, ice melts and water dries (see hazards.js)
   // the map's own water (sewer channels, pools): never runs out
   B.forEach((b, i) => { if ((b.f & F_DECO) && (b.f & F_GLOW) && b.c === WATER_COLOR && !(b.f & F_GONE)) G.elem.nat.push(i); });
 }
@@ -203,8 +204,10 @@ export function tickElements(G, now, api) {
       else { const m = Math.min(c.I, RATE.thaw * dt); c.I -= m; c.W = Math.min(100, c.W + m); }
     }
     // ---- on their own ----
-    if (c.I > 0) { const m = Math.min(c.I, RATE.iceMelt * dt); c.I -= m; c.W = Math.min(100, c.W + m); } // ice melts into water
-    if (c.W > 0) c.W = Math.max(0, c.W - RATE.waterDry * dt);
+    const wx = E.wx;
+    if (c.I > 0) { const m = Math.min(c.I, RATE.iceMelt * wx.melt * dt); c.I -= m; c.W = Math.min(100, c.W + m); } // ice melts into water
+    if (c.W > 0) c.W = Math.max(0, c.W - RATE.waterDry * wx.dry * dt);
+    if (wx.snow && c.W > 0 && !c.nat && c.F < 5) { const f = Math.min(c.W, RATE.snowFreeze * dt); c.W -= f; c.I = Math.min(100, c.I + f); } // a blizzard freezes puddles
     if (c.F > 0) {
       if (now >= c.fuelAt) { c.fuelAt = now + 1500; c.fuel = W.boxesIn(c.x - CELL / 2, c.y - 0.4, c.z - CELL / 2, c.x + CELL / 2, c.y + 2.2, c.z + CELL / 2).map(s => W.idx[s]).filter(i => (B[i].f & F_WOOD) && !(B[i].f & F_GONE)); }
       const fuel = c.fuel && c.fuel.filter(i => !(B[i].f & F_GONE));
@@ -218,7 +221,7 @@ export function tickElements(G, now, api) {
           const x = c.x + dx * CELL, z = c.z + dz * CELL;
           if (W.boxesIn(x - 0.9, c.y - 0.3, z - 0.9, x + 0.9, c.y + 2, z + 0.9).some(s => (B[W.idx[s]].f & F_WOOD))) addFire(G, x, c.y + 0.5, z, 16 * dt, c.fo);
         }
-      } else c.F = Math.max(0, c.F - RATE.fireFade * dt);
+      } else c.F = Math.max(0, c.F - RATE.fireFade * E.wx.fade * dt);
       if (c.F > 40) chip(G, c.px, c.y - 0.3, c.pz, c.F * RATE.eat * dt * 4); // a hot fire slowly eats the floor under it
       if (c.F > 75 && Math.random() < dt) { const [dx, dz] = nb[Math.floor(Math.random() * 4)]; addFire(G, c.x + dx * CELL, c.y + 0.5, c.z + dz * CELL, 12, c.fo); } // a big fire creeps outwards
     }
