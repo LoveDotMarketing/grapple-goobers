@@ -8,7 +8,8 @@ export const DUCK_H = 1.1, DUCK_EYE = 0.62, DUCK_SPEED = 0.5, SLIDE_MIN = 10.5, 
 // wall jump: push away from the wall, speed upwards, seconds before the next one, how close the wall must be
 export const WALL_PUSH = 8, WALL_UP = 9.5, WALL_CD = 0.45, WALL_REACH = 0.32;
 export const ICE_GRIP = 1.4; // how quickly you can change speed on ice (on ground it is 12)
-export const SMASH_FALL = 20; // falling at least this fast (or 1.3 x your smash speed, if more) crashes through a roof or floor
+export const SMASH_FALL = 20;
+export const MAX_SPEED = 120; // nobody ever moves faster than this (m/s) // falling at least this fast (or 1.3 x your smash speed, if more) crashes through a roof or floor
 const EPS = 0.001;
 
 // Box flags (map.boxes[i].f): 1 = decoration (no collision), 2 = glows (unlit), 4 = gone (blown up),
@@ -40,6 +41,7 @@ export class World {
     const b = this.map.boxes[i];
     this.slot[i] = -1;
     if (!b || (b.f & (F_DECO | F_GONE))) return -1;
+    if (!Number.isFinite(b.x0 + b.y0 + b.z0 + b.x1 + b.y1 + b.z1)) { b.f |= F_GONE; if (World.onBad) World.onBad(['bad box', i, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1]); return -1; } // never a box with broken corners
     if ((this.n + 1) * 6 > this.bx.length) { // room for more
       const nb = new Float64Array(this.bx.length * 2); nb.set(this.bx); this.bx = nb;
       const ns = new Uint32Array(nb.length / 6); ns.set(this.stamp); this.stamp = ns;
@@ -111,6 +113,10 @@ export class World {
   // Ray against all solid boxes, the bedrock and the hills. Walks the grid of 6 m columns the ray passes through,
   // so only nearby boxes are tested. Returns null or { t, x, y, z, nx, ny, nz, s } (s = slot of the box hit, -1 = ground).
   raycast(ox, oy, oz, dx, dy, dz, maxT) {
+    // a ray with a broken number (NaN, Infinity) hits nothing. (A NaN length used to send the hill check below into an
+    // endless loop, which froze the whole server.)
+    if (!Number.isFinite(ox + oy + oz + dx + dy + dz) || !(maxT >= 0)) { if (World.onBad) World.onBad([ox, oy, oz, dx, dy, dz, maxT]); return null; }
+    if (maxT > 2000) maxT = 2000;
     const b = this.bx, cs = this.cs, gw = this.gw, off = this.off, st = this.stamp, sn = ++this.stampN, cells = this.cells;
     const ix = 1 / (Math.abs(dx) < 1e-9 ? 1e-9 : dx), iy = 1 / (Math.abs(dy) < 1e-9 ? 1e-9 : dy), iz = 1 / (Math.abs(dz) < 1e-9 ? 1e-9 : dz);
     let best = maxT, axis = -1, hitS = -1;
@@ -159,7 +165,7 @@ export class World {
     if (this.hills.length && (oy < this.maxHill || oy + dy * best < this.maxHill)) {
       const step = 0.5;
       let prev = 0;
-      for (let t = step; ; t += step) {
+      for (let t = step, guard = 0; guard < 5000; t += step, guard++) {
         if (t > best) t = best;
         const x = ox + dx * t, y = oy + dy * t, z = oz + dz * t;
         if (y < this.groundH(x, z)) {
@@ -328,7 +334,10 @@ export function stepPlayer(w, p, inp, dt) {
   }
 
   const wasGround = p.onGround;
-  const dist = Math.hypot(p.vx, p.vy, p.vz) * dt, n = Math.max(1, Math.ceil(dist / 0.2)), sdt = dt / n;
+  // never let a broken or absurd speed through (it would mean endless sub-steps)
+  if (!Number.isFinite(p.vx + p.vy + p.vz)) { p.vx = p.vy = p.vz = 0; }
+  const sp0 = Math.hypot(p.vx, p.vy, p.vz); if (sp0 > MAX_SPEED) { const k = MAX_SPEED / sp0; p.vx *= k; p.vy *= k; p.vz *= k; }
+  const dist = Math.hypot(p.vx, p.vy, p.vz) * dt, n = Math.min(200, Math.max(1, Math.ceil(dist / 0.2))), sdt = dt / n;
   p.onGround = false;
   if (p.ghostT > 0) { p.ghostT -= dt; if (p.ghostT <= 0 && p.ghost) p.ghost.clear(); } // bits being smashed through stop being ignored
   const sm = inp.smash || null;

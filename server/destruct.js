@@ -52,9 +52,15 @@ function near(W, s) {
 // Cut box c ({ x0, y0, z0, x1, y1, z1 }) out of the map. opt: { color: dust colour, noFall: skip the collapse check,
 // noScar: do not remember it (scars are what frost can patch back up with ice; see patchScars) }
 // Returns how many boxes were changed.
+let badCarveAt = 0;
 export function carve(G, c, opt = {}) {
   const D = G.dest, W = G.world, B = G.map.boxes;
   if (!D) return 0;
+  // a cut with a broken number would make map pieces with broken corners (and anyone touching one gets a broken position)
+  if (!Number.isFinite(c.x0 + c.y0 + c.z0 + c.x1 + c.y1 + c.z1)) {
+    const now = Date.now(); if (now - badCarveAt > 10000) { badCarveAt = now; console.error('bad carve refused', JSON.stringify(c), new Error().stack.split('\n').slice(2, 7).join(' | ')); }
+    return 0;
+  }
   // the protected columns are left alone
   let cuts = [c];
   for (const z of D.zones) if (overlaps(c, z)) cuts = cuts.flatMap(k => overlaps(k, z) ? subtract(k, z, true) : [k]);
@@ -105,7 +111,7 @@ export function crater(G, x, y, z, r, opt = {}) {
 // Returns true if a chunk broke off.
 export function chip(G, x, y, z, dmg) {
   const D = G.dest, W = G.world, B = G.map.boxes;
-  if (!D || !(dmg > 0)) return false;
+  if (!D || !(dmg > 0) || !Number.isFinite(x + y + z)) return false;
   const s = W.hitBox(x - 0.04, y - 0.04, z - 0.04, x + 0.04, y + 0.04, z + 0.04);
   if (s < 0) return false;
   const b = B[W.idx[s]];

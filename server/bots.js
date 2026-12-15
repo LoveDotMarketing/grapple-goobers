@@ -269,7 +269,7 @@ function think(b, G, now, live) {
     if (s >= bs) continue;
     const hd = Math.hypot(dx, dz) || 1, facing = (dx * fx + dz * fz) / hd; // 1 = dead ahead, -1 = right behind
     if (facing < VIEW_COS && d > HEAR && e !== stung && e !== ai.target && !(e.r > 2)) continue; // behind me and far away: not noticed (giants are too big to miss)
-    if (d < 0.6 || !W.raycast(b.x, b.y + EYE, b.z, dx / d, dy / d, dz / d, d - (e.r || 0) - 0.3)) { best = e; bd = d; bs = s; }
+    if (d < 0.6 || !W.raycast(b.x, b.y + EYE, b.z, dx / d, dy / d, dz / d, Math.max(0, d - (e.r || 0) - 0.3))) { best = e; bd = d; bs = s; } // (right up against a giant: nothing in between)
   }
   if (best) {
     if (ai.target !== best || !ai.visible) ai.seenAt = now;

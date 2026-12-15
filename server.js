@@ -633,6 +633,28 @@ function botFire(b, sk, now) {
   for (const [e, d] of hits) { if (e.mob) hurtMob(G, e, b.id, d, b.cur, mobApi); else damage(e, b.id, d, b.cur); }
 }
 const botApi = { botFire, smash: (e, p, v, g) => smashAt(e, p, v, g, Date.now()), smashStats: e => smashStats(e.rg) }; // bots smash through things too
+// a raycast was asked something broken (NaN or Infinity): log where from (at most every 10 s), so the cause can be found
+let badRayAt = 0;
+World.onBad = args => { const now = Date.now(); if (now - badRayAt < 10000) return; badRayAt = now; console.error('bad raycast', JSON.stringify(args), new Error().stack.split('\n').slice(2, 7).join(' | ')); };
+// Safety net: a NaN or Infinity in someone's position or speed must never reach the rest of the game. Put them back on a
+// spawn spot (projectiles are dropped) and log who it was, so the cause can be tracked down.
+function saneTick(now) {
+  const ok = v => Number.isFinite(v);
+  const fix = (o, what) => {
+    if (ok(o.x) && ok(o.y) && ok(o.z) && ok(o.vx ?? 0) && ok(o.vy ?? 0) && ok(o.vz ?? 0)) return false;
+    if (now - (G.saneLogAt || 0) > 2000) { G.saneLogAt = now; console.error(`bad position fixed: ${what} x=${o.x} y=${o.y} z=${o.z} v=${o.vx},${o.vy},${o.vz} round ${G.round} mode ${G.mode}`); }
+    const s = G.map.spawns[rand(G.map.spawns.length)];
+    o.x = s.x; o.y = s.y + 0.5; o.z = s.z; if ('vx' in o) { o.vx = o.vy = o.vz = 0; }
+    if (o.kv) o.kv = null;
+    return true;
+  };
+  for (const e of G.ents.values()) if (e.alive) fix(e, (e.bot ? 'bot ' : 'player ') + e.name);
+  for (const m of G.mobs) if (m.alive) fix(m, 'monster ' + m.name);
+  if (G.projs.some(p => !(ok(p.x) && ok(p.y) && ok(p.z) && ok(p.vx) && ok(p.vy) && ok(p.vz)))) {
+    if (now - (G.saneLogAt || 0) > 2000) { G.saneLogAt = now; console.error(`bad projectile dropped: round ${G.round} mode ${G.mode}`, JSON.stringify(G.projs.find(p => !ok(p.x + p.y + p.z + p.vx + p.vy + p.vz)))); }
+    G.projs = G.projs.filter(p => ok(p.x) && ok(p.y) && ok(p.z) && ok(p.vx) && ok(p.vy) && ok(p.vz));
+  }
+}
 // ---------------- velocity: smashing through things, ramming, being launched ----------------
 // e hit the map at p moving at v (fast enough: see smashStats). It goes through: a body-sized tunnel is broken ahead of it
 // (or, crashing down, a hole in the roof or floor). ground = slammed into the ground: a crater instead.
@@ -1099,6 +1121,7 @@ function tickRoom(now, dt) {
         cast(G.horde.snap ? { t: 's', p, m: mobSnap(G), ...hordeSnap(G) } : { t: 's', p, m: mobSnap(G) });
       } else cast(G.mobs.length ? { t: 's', p, m: mobSnap(G) } : { t: 's', p });
     }
+    saneTick(now); // anything with a broken position is put somewhere sane (and logged, so the cause can be found)
     if (now >= G.endsAt) endRound();
   } else if (G.phase === 'vote') {
     if (now >= G.phaseUntil) finishVote();
