@@ -136,6 +136,46 @@ Pick **Game mode: Rogue-like** in the lobby. It always has 7 rounds and its own 
 
 All the numbers live in `shared/rogue.js`.
 
+## Builds: many ways to win
+
+Every damage source counts. Guns, **rams** (running into somebody fast enough) and **abilities** (Bonk Wave, Big Bomb) are
+treated the same way by the things that make you stronger:
+
+- Damage boosts work on all three: Double Trouble, Momentum, Last Laugh, Soul Jar, Dragon Hoard, Glass Cannon.
+- On-hit powers fire on all three: Hot Shots, Brain Freeze, Chain Lightning, Lucky Seven. A ram can set somebody on fire.
+- Healing works on all of it: Vampire and Reaper heal from rams, abilities and powers too (a gun's own Leech only from that gun).
+- Gremlin Hunter counts for everything you do to gremlins and giants.
+- Spiky also hurts anybody who rams you, and hits them with your on-hit powers.
+
+Items made for playing without guns:
+
+| Augment | What it does |
+|---|---|
+| 🚗 Bumper Car | You ram whatever you run into even at a jog (6 m/s), and bounce it away. +12 ram damage and harder bounces per stack |
+| 🤜 Holstered | Guns do half damage; rams, abilities and powers do +40% per stack |
+| 🔋 Recharge | Every bonk takes 1.5 s off both ability cooldowns (per stack) |
+
+Some builds that work: **Bumper brawler** (Bumper Car, Battering Ram, Bruiser, Hot Shots, Spiky, Vampire),
+**Wizard bomber** (Bonk Wave or Big Bomb, Mighty/Quick, Show-off, Recharge, Fireworks, Holstered),
+**Speed demon** (Speedster, Momentum, Slipstream, grapple swings, Comet Trail), **Elementalist** (frost + Water Balloon +
+Chain Lightning), and of course every gun build.
+
+**No two matches play the same.** Every rogue-like match rolls one **mutator**, shown in the shop and announced at the
+start of round 1:
+
+| Mutator | Effect |
+|---|---|
+| 🚗 Bumper Cars | Everyone rams at 4 m/s less, rams hit 50% harder |
+| 🔮 Arcane Storm | Abilities 30% sooner and 20% stronger; ability items turn up twice as often |
+| 🌪️ Wild Elements | Fire, frost and lightning powers 40% stronger and twice as common |
+| 🔫 Gun Show | Gun modifiers 30% cheaper; signature and legendary ones twice as common |
+| 🪟 Glass Houses | Everyone has 25% less health and does 25% more damage |
+| 💰 Gold Rush | +50% gold, re-rolls half price |
+| 💪 Big Bodies | Body powers 40% stronger and twice as common |
+
+Each match also has **8 hot items** (🔥 on the card): 30% off and twice as likely to be offered. And piling one thing on
+forever pays less: past 3 stacks, each extra Glass Cannon, Heavy Rounds or Mighty counts half.
+
 ## The map breaks (and there is a lot under it)
 
 Almost everything can be blown apart: walls, floors, towers, cars, the street and the ground under it.

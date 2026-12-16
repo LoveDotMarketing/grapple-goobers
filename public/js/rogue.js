@@ -1,6 +1,6 @@
 // Rogue-like mode screens: the shop between rounds, your Goober's build, and the little in-round HUD.
 import { WEAPONS, GUN_COUNT } from '/shared/constants.js';
-import { RG, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, CLASS_UP, GMODS, MYTHICS, KIND_NAME, bodyStats, gunFor, abilityFor, offerInfo, stacks, augCount, powCount, priceOf } from '/shared/rogue.js';
+import { RG, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, CLASS_UP, GMODS, MYTHICS, KIND_NAME, bodyStats, gunFor, abilityFor, offerInfo, stacks, augCount, powCount, priceOf, MUTATORS, isHot, rerollCost } from '/shared/rogue.js';
 import { $, esc, show } from './ui.js';
 import { sfx } from './audio.js';
 
@@ -65,7 +65,7 @@ const card = (o, i, cls, foot, picked) => {
   const I = offerInfo(o), have = !own ? 0 : o.c === 'aug' ? augCount(own, o.k) : o.c === 'pow' ? powCount(own, o.k) : 0;
   if (o.c === 'pow' && have) I.desc = 'Stack it: ' + POWERS[o.k].per;
   const canBan = own && own.banish > 0 && !cls.includes('no') || (own && own.banish > 0 && cls.includes('poor'));
-  return `<div class="offer ${o.c} ${I.tier ? 't' + I.tier : ''} ${cls} ${picked ? 'picked' : ''}" data-i="${i}">${canBan ? `<u class="ban" data-ban="${i}" title="Banish: never offer me this again this match">🚫</u>` : ''}<em>${I.tag}${have ? ' · you have ' + have : ''}</em><span>${I.icon}</span><b>${esc(I.name)}</b><small>${esc(I.desc)}</small><i>${foot}</i></div>`;
+  return `<div class="offer ${o.c} ${I.tier ? 't' + I.tier : ''} ${cls} ${picked ? 'picked' : ''}" data-i="${i}">${canBan ? `<u class="ban" data-ban="${i}" title="Banish: never offer me this again this match">🚫</u>` : ''}<em>${own && isHot(own, o) ? '🔥 HOT · ' : ''}${I.tag}${have ? ' · you have ' + have : ''}</em><span>${I.icon}</span><b>${esc(I.name)}</b><small>${esc(I.desc)}</small><i>${foot}</i></div>`;
 };
 export function renderShop(S) {
   const rg = S.rg; if (!rg) return;
@@ -80,6 +80,7 @@ export function renderShop(S) {
       Object.entries(CLASSES).filter(([k]) => k !== b.cls && !(b.xcls || []).includes(k)).map(([k, X]) => `<div class="offer cls" data-cls="${k}" data-two="1"><span>${X.icon}</span><b>+ ${esc(X.name)}</b><small>${esc(X.desc)}</small></div>`).join('');
   } else if (rg.need) $('shopClass').innerHTML = Object.entries(CLASSES).map(([k, C]) => `<div class="offer cls" data-cls="${k}"><span>${C.icon}</span><b>${esc(C.name)}</b><small>${esc(C.desc)}</small></div>`).join('');
   $('shopTitle').textContent = `Round ${n.next || '?'} of ${n.of || RG.rounds}: ${KIND_NAME[n.kind] || ''}` + (n.gold2 ? '  💰 DOUBLE GOLD!' : '');
+  $('shopMut').innerHTML = MUTATORS[b.mut] ? `This match: <b>${MUTATORS[b.mut].icon} ${esc(MUTATORS[b.mut].name)}</b> · ${esc(MUTATORS[b.mut].desc)} · 🔥 = hot item, 30% off` : '';
   // the free pick: one of three
   $('draftTitle').textContent = taken ? '🎁 Free pick taken!' : '🎁 Free pick: choose ONE of these';
   $('shopDraft').innerHTML = draft.map((o, i) => card(o, i, o.sold ? 'got no' : taken ? 'sold no' : '', o.sold ? 'YOURS' : taken ? '' : 'FREE', pick && pick.src === 'draft' && pick.i === i)).join('');
@@ -111,8 +112,8 @@ export function renderShop(S) {
     }
   } else pick = null;
   $('shopPick').innerHTML = ph; show('shopPick', !!ph);
-  $('shopReroll').textContent = b.rerolls > 0 ? `🎲 New shop offers (uses 1 re-roll)` : `🎲 New shop offers (🪙 ${RG.price.reroll})`;
-  $('shopReroll').disabled = b.rerolls < 1 && b.gold < RG.price.reroll;
+  $('shopReroll').textContent = b.rerolls > 0 ? `🎲 New shop offers (uses 1 re-roll)` : `🎲 New shop offers (🪙 ${rerollCost(b)})`;
+  $('shopReroll').disabled = b.rerolls < 1 && b.gold < rerollCost(b);
   $('shopReady').textContent = rg.ready ? '✅ Ready! Waiting for the others…' : '✅ I am ready'; $('shopReady').disabled = !!rg.ready;
   $('shopBuild').innerHTML = buildHtml(rg);
 }

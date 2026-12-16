@@ -5,7 +5,7 @@ import { WEAPONS, GUN_COUNT, BOOSTS, BOOST_MUL, PART_COUNT, MAX_HP, MONSTERS, MI
 import { buildMonster, animateMonster, makeBeam, setBeam } from './monsters.js';
 import { HordeView } from './horde.js';
 import * as RUI from './rogue.js';
-import { RG, ABILITIES, STATS, CLASSES, KIND_NAME, smashStats, GOD, bodyStats, gunFor, abilityFor, augCount, SLOTS, slotPrice, WMODS, AUGMENTS, POWERS } from '/shared/rogue.js';
+import { RG, ABILITIES, STATS, CLASSES, KIND_NAME, smashStats, GOD, bodyStats, gunFor, abilityFor, augCount, SLOTS, slotPrice, WMODS, AUGMENTS, POWERS, MUTATORS } from '/shared/rogue.js';
 import { buildCharacter, animateCharacter, buildGun, OUTLINE, setDetail } from './character.js';
 import { buildWorldMesh, makePickup, nameSprite } from './world.js';
 import { ElemView } from './elements.js';
@@ -504,6 +504,8 @@ function startRound(m) {
   placeMe(m.you);
   $('roundInfo').textContent = `Round ${m.n} of ${m.of}` + (S.rogue ? ` · ${KIND_NAME[S.kind] || ''}` : '') + (m.gold2 ? ' · 💰 DOUBLE GOLD' : '');
   S.gold2 = !!m.gold2; $('rgGold').classList.toggle('x2', S.gold2);
+  const MU = S.rogue && S.rg && MUTATORS[S.rg.b.mut];
+  if (MU && m.n === 1) setTimeout(() => { UI.announce(`${MU.icon} THIS MATCH: ${MU.name.toUpperCase()}`, MU.desc, 4500); UI.addFeed(`${MU.icon} <b>${MU.name}</b> this match: ${MU.desc}`); }, 2500);
   if (S.gold2) setTimeout(() => { if (S.inRound && S.gold2) { UI.announce('💰 DOUBLE GOLD ROUND!', 'Everything you earn this round counts twice', 3500); sfx.saved(); } }, 5200);
   $('mapName').textContent = `${m.map.name}${m.saved ? ' 💾' : ''} · ${m.map.theme.name}`;
   S.mode = m.mode || 'pvp'; S.fx = m.fx || null; S.skipN = 0; S.skipNeed = 0; S.skipped = false; S.bossHud = '';
@@ -761,6 +763,7 @@ const H = {
     else if (m.k === 'bcharge') { sfx.stomp(v * 0.6); fx.burst(m.x, (o ? o.y : 0) + 0.3, m.z, 14, [0x8a8070, 0xb0a090], 4, 0.6, 0.2); }
   },
   elem(m) { elemView.apply(m); }, // fire, water and ice on the map changed
+  cdr(m) { for (let s = 0; s < 2; s++) me.abilAt[s] -= m.ms; }, // Recharge: a bonk brought my abilities back sooner
   knock(m) { // something threw me (a ram, a Bonk Wave, a brute's charge, a giant): fast enough, I smash through what is in the way
     me.vx += m.v[0]; me.vz += m.v[2]; me.vy = Math.max(me.vy, m.v[1]); me.onGround = false; me.grapple = null;
     S.knockUntil = performance.now() + 1600; S.shake = Math.min(1, S.shake + 0.5); sfx.hurt();

@@ -216,3 +216,5 @@ table.sc tr.win td:first-child::after { content: " 👑"; }
 /* speed meter: lights up when you are fast enough to smash through walls */
 #speedo { position: absolute; left: 50%; top: 54%; transform: translateX(-50%); font-weight: 900; font-size: 15px; color: #fff; text-shadow: 0 2px 0 var(--ink); pointer-events: none; }
 #speedo.smash { color: #ffd23f; font-size: 19px; animation: gamblePulse .2s ease-in-out infinite alternate; }
+
+#shopMut { margin: -4px 0 8px; font-size: 14px; opacity: 0.92; } #shopMut b { color: var(--yellow); }

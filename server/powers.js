@@ -1,7 +1,7 @@
 // Rogue-like "powers": WHEN something happens, DO something flashy. They are written to feed each other:
 // hits start fires and lightning, bonks set off fireworks, fireworks bonk more things, and so on.
 // Everything here runs on the server. The browser only gets short messages to draw the show.
-import { POWERS, powCount, powMul, bodyStats, lv } from '../shared/rogue.js';
+import { POWERS, powCount, powMul, bodyStats, lv, srcMul, augCount } from '../shared/rogue.js';
 import * as Elem from './elements.js';
 import { hurtMob } from './monsters.js';
 
@@ -11,7 +11,7 @@ export const lvl = (e, k) => {       // how many copies of power k this Goober h
   const b = e.rg; if (!b) return 0;
   return powCount(b, k) + (k === 'burn' ? lv(b, 'pyro', 0, 1, 2) : k === 'showoff' ? lv(b, 'wizard', 0, 1, 2) : k === 'soul' ? lv(b, 'reaper', 0, 1, 2) : 0);
 };
-const mul = (e, k) => powMul(e.rg, k) * bodyStats(e.rg).dmg;
+const mul = (e, k) => powMul(e.rg, k) * bodyStats(e.rg).dmg * srcMul(e.rg, 'pow');
 const dur = e => lv(e.rg, 'pyro', 1, 1.5, 2);
 // the floor under a point: the first solid thing below it (a roof, a platform), or the ground
 const floorUnder = (G, x, y, z) => { const h = G.world.raycast(x, y + 0.4, z, 0, -1, 0, 60); return h ? h.y : G.world.groundH(x, z); };
@@ -53,27 +53,32 @@ function setChill(G, api, e, t, ms, now) {
   t.chillUntil = now + ms;
 }
 
-// How much harder this Goober's GUNS hit right now (Momentum, Last Laugh, Soul Jar, Dragon Hoard).
-export function gunMul(e) {
+// Damage sources. A gun hit is its gun number (0 and up); these are the others.
+export const RAM_W = -15, ABIL_W = -20;
+export const srcOf = w => w >= 0 ? 'gun' : w === RAM_W ? 'ram' : w === ABIL_W ? 'abil' : null;
+// How much harder this Goober's guns, rams and abilities hit right now (Double Trouble, Momentum, Last Laugh, Soul Jar,
+// Dragon Hoard; Holstered). They used to count for guns only, which left builds without guns nothing to grow into.
+export function outMul(e, src = 'gun') {
   const b = e.rg; if (!b) return 1;
-  let m = b.myth === 'twin' ? 2 : 1, n; // Double Trouble (mythic)
+  let m = (b.myth === 'twin' ? 2 : 1) * (src === 'gun' ? 1 : srcMul(b, src)), n; // Double Trouble (mythic), Holstered (a gun's share is already in gunFor)
   if ((n = lvl(e, 'momentum'))) m *= 1 + Math.min(1, (e.spd || 0) / 22) * (0.5 + 0.25 * (n - 1)) * lv(b, 'speedster', 1, 2, 3);
   if ((n = lvl(e, 'berserk'))) m *= 1 + (1 - Math.max(0, Math.min(1, e.hp / bodyStats(b).maxHp))) * (0.6 + 0.3 * (n - 1));
   if (lvl(e, 'soul')) m *= 1 + 0.05 * (e.souls || 0);
   if ((n = lvl(e, 'hoard'))) m *= 1 + Math.min(0.6 + 0.3 * (n - 1), b.gold / 25 * 0.01 * n);
   return m;
 }
+export const gunMul = e => outMul(e, 'gun');
 export const soulCap = e => (8 + 4 * Math.max(0, lvl(e, 'soul') - 1)) * lv(e.rg, 'reaper', 1, 2, 3);
 // what everyone else needs to know to draw this Goober's powers
-export const showOf = e => e.rg ? [e.id, lvl(e, 'orbit'), lvl(e, 'static') ? r1(3 + lvl(e, 'static')) : 0, lvl(e, 'soul') ? (e.souls || 0) : 0, [(e.rg.cls || '') + (e.rg.clsUp ? '+' : ''), ...(e.rg.xcls || [])].filter(Boolean).join(','), Math.round(gunMul(e) * 100), e.rg.god || 0] : [e.id, 0, 0, 0, ''];
+export const showOf = e => e.rg ? [e.id, lvl(e, 'orbit'), lvl(e, 'static') ? r1(3 + lvl(e, 'static')) : 0, lvl(e, 'soul') ? (e.souls || 0) : 0, [(e.rg.cls || '') + (e.rg.clsUp ? '+' : ''), ...(e.rg.xcls || [])].filter(Boolean).join(','), Math.round(outMul(e, augCount(e.rg, 'holster') ? 'ram' : 'gun') * 100), e.rg.god || 0] : [e.id, 0, 0, 0, ''];
 export const showMsg = G => ({ t: 'show', l: [...G.ents.values()].map(showOf) });
 
-// e hit t with a gun for amt. Returns extra damage to add to this hit (Lucky Seven).
+// e hit t with a gun, a ram or an ability (w, see srcOf) for amt. Returns extra damage to add to this hit (Lucky Seven).
 export function onHit(G, api, e, t, amt, now, w) {
   const b = e.rg; if (!b) return 0;
   let extra = 0, n;
-  // this gun's own tier 2 and tier 3 modifiers
-  const gm = (b.gmods && b.gmods[w]) || [];
+  // this gun's own tier 2 and tier 3 modifiers (w is a gun number; rams and abilities have none)
+  const gm = (w >= 0 && b.gmods && b.gmods[w]) || [];
   if (gm.length) {
     if (gm.includes('p_mark')) { if (!(t.markUntil > now + 1500)) api.cast({ t: 'status', id: t.id, k: 'mark', ms: 3000 }); t.markUntil = now + 3000; }
     if (gm.includes('p_golden')) { const giant = t.mob && t.horde === undefined && !t.mini; if (giant) extra += amt * 2; else if (t.hp - amt < (t.maxHp || bodyStats(t.rg).maxHp) * 0.4) { extra += t.hp; api.cast({ t: 'pboom', x: r1(t.x), y: r1(mid(t)), z: r1(t.z), r: 2.6, c: 5 }); } }
@@ -112,6 +117,7 @@ export function onBonk(G, api, e, t, now) {
   const b = e.rg; if (!b) return;
   let n;
   if (b.myth === 'midas') api.heal(e, 10);
+  const rc = augCount(b, 'recharge'); if (rc && api.cdr) api.cdr(e, 1500 * rc); // Recharge: abilities come back sooner
   if (b.myth === 'ghost') e.safeUntil = Math.max(e.safeUntil || 0, now + 1500);
   const rh = lv(b, 'reaper', 0, 15, 25); if (rh) api.heal(e, rh);
   if (lvl(e, 'soul') && (e.souls || 0) < soulCap(e)) { e.souls = (e.souls || 0) + 1; G.showDirty = true; }

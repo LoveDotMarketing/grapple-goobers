@@ -15,7 +15,7 @@ import { WEAPONS, GUN_COUNT, ALL_GUNS, BOOSTS, SIZES, PART_COUNT, MAX_HP } from 
 import { NavGrid, initBot, updateBot, botHurt, BOT_NAMES, SKILLS } from './server/bots.js';
 import { spawnBoss, spawnMinis, updateMobs, hurtMob, mobSnap } from './server/monsters.js';
 import { startHorde, updateHorde, hordeSnap } from './server/horde.js';
-import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, GMODS, MYTHICS, BONK, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod, SLOTS, slotPrice, slotRoll, smashStats, GOD } from './shared/rogue.js';
+import { RG, roundKind, WMODS, ABILITIES, AMODS, AUGMENTS, STATS, POWERS, CLASSES, GMODS, MYTHICS, BONK, priceOf, lv, newBuild, bodyStats, gunFor, abilityFor, augCount, addMod, SLOTS, slotPrice, slotRoll, smashStats, GOD, MUTATORS, HOT_N, isHot, mut, srcMul, rerollCost } from './shared/rogue.js';
 import * as Powers from './server/powers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -320,12 +320,24 @@ function startMatch() {
   syncBots();
   G.round = 0; G.roundGun = -1; G.pendingFx = null;
   if (G.rogue) { // everyone starts with just the Pew Pew and some pocket money, then goes shopping
+    rollMatchTwists();
     for (const e of G.ents.values()) { e.rg = newBuild(); e.inv = 1; e.cur = 0; if (!e.bot) testBuild(e); }
     G.round = TEST_RG_ROUND - 1;
     cast(roster());
     toShop();
   } else { for (const e of G.ents.values()) e.rg = null; nextRound(); }
 }
+
+// Every rogue-like match: one mutator that favours some kind of build, and a handful of hot items (30% off, twice as likely).
+// Both change from match to match, so no single build is always the best plan. TEST_MUT=<key> picks the mutator.
+function rollMatchTwists() {
+  const keys = Object.keys(MUTATORS);
+  G.mut = MUTATORS[process.env.TEST_MUT] ? process.env.TEST_MUT : keys[rand(keys.length)];
+  const all = [...Object.keys(WMODS).map(k => 'wmod:' + k), ...Object.keys(AMODS).map(k => 'amod:' + k), ...Object.keys(ABILITIES).map(k => 'abil:' + k), ...Object.keys(AUGMENTS).map(k => 'aug:' + k), ...Object.keys(POWERS).map(k => 'pow:' + k)];
+  G.hot = [];
+  while (G.hot.length < HOT_N && all.length) G.hot.push(all.splice(rand(all.length), 1)[0]);
+}
+const twists = e => { if (e.rg) { e.rg.mut = G.mut || null; e.rg.hot = G.hot || []; } }; // every build knows the match's twists (the browser does the sums too)
 
 function nextRound() {
   G.round++;
@@ -482,13 +494,17 @@ function damage(e, byId, amt, w) {
   const k0 = G.ents.get(byId);
   if (e.rg) amt *= bodyStats(e.rg).taken; // Bruisers shrug some of it off
   if (e.markUntil > now) amt *= 1.25;     // Marked (a Pew Pew modifier)
-  if (k0 && k0 !== e && k0.rg && w >= 0) { amt *= Powers.gunMul(k0); amt += Powers.onHit(G, mobApi, k0, e, amt, now, w); } // rogue-like powers that ride on gun hits
+  const src = Powers.srcOf(w); // gun, ram or ability: the attacker's damage boosts and on-hit powers ride on all three
+  if (k0 && k0 !== e && k0.rg && src) { amt *= Powers.outMul(k0, src); amt += Powers.onHit(G, mobApi, k0, e, amt, now, w); }
   amt = Math.round(amt);
   if (!(amt > 0) || !e.alive) return;
   e.hp -= amt; e.hurtAt = now;
   if (e.bot) botHurt(e, k0 || G.mobs.find(o => o.id === byId), now); // a bot notices what hurt it
   if (e.rg) {
     if (w === -2 && augCount(e.rg, 'thorns')) { const mob = G.mobs.find(o => o.id === byId); if (mob) hurtMob(G, mob, e.id, 20 * augCount(e.rg, 'thorns'), -5, mobApi); } // Spiky
+    if (w === Powers.RAM_W && k0 && k0 !== e && k0.alive && augCount(e.rg, 'thorns') && now - (e.thornAt || 0) > 300) { // Spiky vs a rammer: it hurts them, with your on-hit powers
+      e.thornAt = now; const t = 20 * augCount(e.rg, 'thorns'); damage(k0, e.id, t + Powers.onHit(G, mobApi, e, k0, t, now, -5), -5);
+    }
     if (e.hp <= 0 && e.rg.myth === 'phoenix' && now >= (e.phoenixAt || 0)) { // Phoenix (mythic): up again at full health in a burst of fire
       e.phoenixAt = now + 45000; e.hp = bodyStats(e.rg).maxHp; e.safeUntil = now + 1500; e.burnUntil = 0;
       cast({ t: 'abil', id: e.id, k: 'phoenix' });
@@ -516,7 +532,7 @@ function damage(e, byId, amt, w) {
 function spawnProj(owner, w, o, d, E) {
   const W = E || WEAPONS[w];
   const p = { id: G.nextProj++, by: owner.id, w, x: o[0], y: o[1], z: o[2], vx: d[0] * W.speed, vy: d[1] * W.speed + (W.grav ? 3 : 0), vz: d[2] * W.speed, t: 0, grav: W.grav || 0, fuse: W.fuse, rest: false };
-  if (E) { p.water = E.water; p.dmg = E.dmg; p.radius = E.radius; p.crit = E.crit; p.leech = E.leech; p.gm = E.gm || []; p.impact = p.gm.includes('g_impact'); p.noSelf = p.gm.includes('r_jet'); p.hunter = Math.pow(1.4, augCount(owner.rg, 'hunter')); }
+  if (E) { p.water = E.water; p.dmg = E.dmg; p.radius = E.radius; p.crit = E.crit; p.leech = E.leech; p.gm = E.gm || []; p.impact = p.gm.includes('g_impact'); p.noSelf = p.gm.includes('r_jet'); p.abil = !!E.abil; p.hunter = p.abil ? 1 : Math.pow(1.4, augCount(owner.rg, 'hunter')); }
   G.projs.push(p);
   cast({ t: 'proj', id: p.id, by: p.by, w, o: [r2(p.x), r2(p.y), r2(p.z)], v: [r2(p.vx), r2(p.vy), r2(p.vz)], k: E && E.look });
 }
@@ -539,7 +555,7 @@ function explode(p) {
       }
     }
   }
-  const W0 = WEAPONS[p.w], lucky = p.crit && Math.random() < p.crit ? 2 : 1;
+  const W0 = WEAPONS[p.w], lucky = p.crit && Math.random() < p.crit ? 2 : 1, hw = p.abil ? Powers.ABIL_W : p.w; // ability blasts (Big Bomb, Bonk Wave) count as abilities
   const W = { radius: p.radius || W0.radius, dmg: (p.dmg || W0.dmg) * lucky };
   cast({ t: 'boom', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), w: p.w, by: p.by, r: r2(W.radius), lucky: lucky > 1 ? 1 : undefined });
   // blow a crater in whatever is there (the bigger the blast, the bigger the hole); Bonk Wave only clears walls around you
@@ -556,14 +572,14 @@ function explode(p) {
     if (d > 0.8 && G.world.raycast(p.x, p.y, p.z, dx / d, dy / d, dz / d, d - 0.5)) continue; // behind cover
     const k = 1 - d / W.radius;
     if (e.bot) { const inv = 1 / (d || 1); e.vx += dx * inv * k * 14; e.vy += dy * inv * k * 14 + k * 5; e.vz += dz * inv * k * 14; e.onGround = false; }
-    damage(e, p.by, Math.max(8, W.dmg * Math.pow(k, 0.8)) * (e.id === p.by ? 0.35 : botMul), p.w);
+    damage(e, p.by, Math.max(8, W.dmg * Math.pow(k, 0.8)) * (e.id === p.by ? 0.35 : botMul), hw);
   }
   const fromMob = !G.ents.has(p.by) && G.mobs.some(o => o.id === p.by); // a giant's stomp, boulder or charge
   for (const m of G.mobs) { // monsters are big, so measure to the nearest point of their body
     if (!m.alive || m.id === p.by || (fromMob && m.horde === undefined && !m.mini)) continue; // giants never hurt themselves or each other
     const cx = Math.max(m.x - m.r, Math.min(m.x + m.r, p.x)), cy = Math.max(m.y, Math.min(m.y + m.h, p.y)), cz = Math.max(m.z - m.r, Math.min(m.z + m.r, p.z));
     const d = Math.hypot(cx - p.x, cy - p.y, cz - p.z);
-    if (d < W.radius) hurtMob(G, m, p.by, Math.max(8, W.dmg * Math.pow(1 - d / W.radius, 0.8)) * botMul * (p.hunter || 1), p.w, mobApi);
+    if (d < W.radius) hurtMob(G, m, p.by, Math.max(8, W.dmg * Math.pow(1 - d / W.radius, 0.8)) * botMul * (p.hunter || 1), hw, mobApi);
   }
 }
 
@@ -699,7 +715,7 @@ function ramTick(now) {
   for (const e of G.ents.values()) {
     if (!e.alive) continue;
     const sp = Math.hypot(e.hvx || 0, e.hvz || 0), st = smashStats(e.rg);
-    if (sp < st.min) continue;
+    if (sp < st.ramMin) continue;
     const dx = e.hvx / sp, dz = e.hvz / sp, hits = e.ramHit || (e.ramHit = {});
     const targets = [...G.mobs, ...(G.mode === 'pvp' || G.ffa ? [...G.ents.values()] : [])];
     for (const t of targets) {
@@ -708,10 +724,10 @@ function ramTick(now) {
       if (Math.hypot(t.x - e.x, t.z - e.z) > r || t.y > e.y + 1.8 || t.y + (t.h || PH) < e.y) continue;
       if ((t.x - e.x) * dx + (t.z - e.z) * dz < -0.3) continue; // only what is in front
       hits[t.id] = now;
-      const dmg = (sp - st.min * 0.5) * 1.6 * st.ram * bodyStats(e.rg).dmg;
+      const dmg = ((sp - st.ramMin * 0.5) * 1.6 * st.ram + st.bump) * bodyStats(e.rg).dmg;
       cast({ t: 'ram', id: e.id, x: r2(t.x), y: r2(t.y + 1), z: r2(t.z), s: r2(sp) });
       if (t.mob) hurtMob(G, t, e.id, dmg, -15, mobApi); else damage(t, e.id, dmg, -15);
-      const k = Math.min(45, sp * 0.95 * Math.pow(st.ram, 0.25));
+      const k = Math.min(45, Math.max(sp, st.bump ? 14 : 0) * 0.95 * Math.pow(st.ram, 0.25) * st.push); // a Bumper Car bounces them away even at a jog
       knock(t, dx * k, 5 + k * 0.15, dz * k, e.id, now);
       if (st.wave) ramWave(e, t.x, t.y + 1, t.z, st.wave, now);
     }
@@ -744,7 +760,7 @@ function rubbleRain(e, x, y, z, pieces) {
   const now = Date.now();
   if (now - (e.rubbleAt || 0) < 150) return; // not more than a few times a second
   e.rubbleAt = now;
-  const R = 4 + (n - 1), dmg = (16 + 10 * (n - 1)) * bodyStats(e.rg).dmg * (0.7 + 0.15 * pieces);
+  const R = 4 + (n - 1), dmg = (16 + 10 * (n - 1)) * bodyStats(e.rg).dmg * srcMul(e.rg, 'pow') * (0.7 + 0.15 * pieces);
   cast({ t: 'pboom', x: r2(x), y: r2(y), z: r2(z), r: R, c: 6 });
   for (const t of [...G.ents.values()]) if (t !== e && t.alive && (G.mode === 'pvp' || G.ffa) && Math.hypot(t.x - x, t.y + 0.9 - y, t.z - z) < R) damage(t, e.id, dmg, -9);
   for (const m of G.mobs) if (m.alive && Math.hypot(m.x - x, m.y + m.h * 0.5 - y, m.z - z) < R + m.r) hurtMob(G, m, e.id, dmg, -9, mobApi);
@@ -803,7 +819,12 @@ const mobApi = {
   explode: p => explode(p),
   heal: (e, amt) => heal(e, amt),
   // rogue-like: a gun hit on a monster goes through the attacker's powers first (returns the damage to do)
-  preHit(by, m, amt, w) { return by.rg ? amt * Powers.gunMul(by) + Powers.onHit(G, mobApi, by, m, amt, Date.now(), w) : amt; },
+  preHit(by, m, amt, w) { // (guns already counted Gremlin Hunter in the shot; everything else gets it here)
+    if (!by.rg) return amt;
+    const src = Powers.srcOf(w), h = src === 'gun' ? 1 : Math.pow(1.4, augCount(by.rg, 'hunter'));
+    return src ? amt * h * Powers.outMul(by, src) + Powers.onHit(G, mobApi, by, m, amt * h, Date.now(), w) : amt * h;
+  },
+  cdr(e, ms) { e.abilAt = e.abilAt.map(t => Math.max(0, t - ms)); if (e.ws) send(e.ws, { t: 'cdr', ms }); }, // Recharge
   onMobBonk(by, m) { if (by.rg) Powers.onBonk(G, mobApi, by, m, Date.now()); },
   onBossDead(m, by) { // a moment to celebrate, then the round ends (in the rogue-like final the fight goes on)
     if (G.ffa) { if (by) award(by, RG.bossKill.score, RG.bossKill.gold); if (!G.mobs.some(o => o.alive && !o.mini && o.horde === undefined)) G.bossRes = 'won'; return; } // every giant must fall
@@ -830,13 +851,14 @@ function award(e, score, gold) {
   const whole = Math.floor(e.rg.goldAcc); e.rg.goldAcc -= whole; e.rg.gold += whole;
   e.rgDirty = true; G.scoreDirty = true;
 }
-// e just did amt damage with gun w: leech and vampire heal a share of it
+// e just did amt damage with w (a gun, a ram, an ability or a power): a gun's Leech heals from that gun's hits,
+// Vampire and Reaper heal from everything
 function onDealt(e, amt, w) {
-  if (!e.rg || !(w >= 0)) return;
-  const L = gunFor(w, e.rg, false).leech;
+  if (!e.rg) return;
+  const L = w >= 0 ? gunFor(w, e.rg, false).leech : Math.min(RG.cap.leech, 0.1 * augCount(e.rg, 'vamp') + lv(e.rg, 'reaper', 0, 0.1, 0.18));
   if (L) { e.leechAcc = (e.leechAcc || 0) + amt * L; if (e.leechAcc >= 1) { const n = Math.floor(e.leechAcc); e.leechAcc -= n; heal(e, n); } }
 }
-const rgMsg = e => ({ t: 'rg', b: { god: e.rg.god || 0, gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, gmods: e.rg.gmods, banish: e.rg.banish, banned: e.rg.banned, bonkN: e.rg.bonkN, pendDouble: e.rg.pendDouble, pendMyth: e.rg.pendMyth, myth: e.rg.myth, pows: e.rg.pows, cls: e.rg.cls, xcls: e.rg.xcls, clsUp: e.rg.clsUp, letters: e.rg.letters, bonk: e.rg.bonk, pend: e.rg.pend, slot: e.rg.slot }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
+const rgMsg = e => ({ t: 'rg', b: { god: e.rg.god || 0, gold: e.rg.gold, score: e.rg.score, mods: e.rg.mods, abil: e.rg.abil, amods: e.rg.amods, augs: e.rg.augs, stats: e.rg.stats, rerolls: e.rg.rerolls, gmods: e.rg.gmods, banish: e.rg.banish, banned: e.rg.banned, bonkN: e.rg.bonkN, pendDouble: e.rg.pendDouble, pendMyth: e.rg.pendMyth, myth: e.rg.myth, pows: e.rg.pows, cls: e.rg.cls, xcls: e.rg.xcls, clsUp: e.rg.clsUp, letters: e.rg.letters, bonk: e.rg.bonk, pend: e.rg.pend, slot: e.rg.slot, mut: e.rg.mut, hot: e.rg.hot }, need: !!e.rg.need, need2: !!e.rg.need2, inv: e.inv, offers: e.rg.offers || [], draft: e.rg.draft || [], ready: e.ready });
 const sendRg = e => { e.rgDirty = false; if (e.ws) send(e.ws, rgMsg(e)); };
 
 // Everything this Goober could be offered right now: guns, gun modifiers, abilities, ability modifiers and augments they do not have yet.
@@ -852,6 +874,13 @@ function offerPool(e) {
   if (b.abil.some(a => a)) for (const k in AMODS) pool.push({ c: 'amod', k, wt: 1.2 });
   for (const k in AUGMENTS) pool.push({ c: 'aug', k, wt: b.augs.includes(k) ? 0.6 : 0.9 }); // one you already have can turn up again: it stacks
   for (const k in POWERS) pool.push({ c: 'pow', k, wt: b.pows.includes(k) ? 1 : 0.8 });
+  // this match's twists: hot items, and whatever the mutator favours, turn up twice as often
+  const tag = o => o.c === 'pow' ? POWERS[o.k].tag : null;
+  for (const o of pool) {
+    if (isHot(b, o)) o.wt *= 2;
+    if ((mut(b, 'arcane') && (o.c === 'amod' || o.c === 'abil')) || (mut(b, 'wild') && tag(o) === 'elem') || (mut(b, 'bodies') && tag(o) === 'body') || (mut(b, 'guns') && o.c === 'gmod')) o.wt *= 2;
+    if (mut(b, 'bumper') && o.c === 'aug' && (o.k === 'bumper' || o.k === 'ram')) o.wt *= 2;
+  }
   return pool.filter(o => !b.banned.includes(o.c + ':' + o.k)); // never anything this Goober has banished
 }
 // n different things from the pool, skipping anything in `not`
@@ -925,22 +954,24 @@ function autoBonk(e) {
 // bots go shopping too: guns, gun modifiers and augments (they do not use abilities)
 function botShop(e) {
   for (let n = 0; n < 3; n++) {
-    const picks = e.rg.offers.map((o, i) => [o, i]).filter(([o]) => !o.sold && ['gun', 'wmod', 'gmod', 'aug', 'pow'].includes(o.c) && priceOf(o, e.rg) <= e.rg.gold);
+    const picks = e.rg.offers.map((o, i) => [o, i]).filter(([o]) => !o.sold && ['gun', 'wmod', 'gmod', 'aug', 'pow'].includes(o.c) && !BOT_SKIP.includes(o.c + ':' + o.k) && priceOf(o, e.rg) <= e.rg.gold);
     if (!picks.length) return;
     const [o, i] = picks[rand(picks.length)], guns = [];
     for (let w = 0; w < GUN_COUNT; w++) if (e.inv & (1 << w)) guns.push(w);
     if (!buy(e, i, o.c === 'wmod' ? guns[rand(guns.length)] : undefined)) o.sold = true;
   }
 }
+const BOT_SKIP = ['aug:holster', 'aug:recharge', 'aug:ready', 'pow:showoff']; // no use to a bot (bots fight with guns and have no abilities)
 function botDraft(e) { // bots take a free pick they can use (they have no abilities)
   const guns = [];
   for (let w = 0; w < GUN_COUNT; w++) if (e.inv & (1 << w)) guns.push(w);
-  for (let i = 0; i < e.rg.draft.length; i++) { const o = e.rg.draft[i]; if (['gun', 'wmod', 'gmod', 'aug', 'pow'].includes(o.c) && takeDraft(e, i, o.c === 'wmod' ? guns[rand(guns.length)] : undefined)) return; }
+  for (let i = 0; i < e.rg.draft.length; i++) { const o = e.rg.draft[i]; if (['gun', 'wmod', 'gmod', 'aug', 'pow'].includes(o.c) && !BOT_SKIP.includes(o.c + ':' + o.k) && takeDraft(e, i, o.c === 'wmod' ? guns[rand(guns.length)] : undefined)) return; }
 }
 function toShop() {
   G.phase = 'shop'; G.phaseUntil = Date.now() + RG.shopMs;
   for (const e of G.ents.values()) {
     if (!e.rg) e.rg = newBuild();
+    twists(e);
     e.alive = false; e.ready = false; e.rg.draft = null; e.rg.slot = [0, 0]; rollOffers(e); rollDraft(e); // gamble machines go back to their first price
     if (G.round > 0) { e.rg.rerolls += RG.roundRerolls + lv(e.rg, 'tycoon', 0, 1, 2); e.rg.banish++; } // from round 2 on: one banish to use each shop
     e.rg.need = !e.rg.cls && G.round + 1 >= RG.classRound; // time to choose a class
@@ -959,7 +990,7 @@ function toShop() {
   // is the coming round the double gold round? (decided now, so the shop can say so)
   G.gold2Next = !G.goldDone && next < G.rounds && Math.random() < (RG.goldChance[next - 1] ?? 1);
   if (G.gold2Next) G.goldDone = true;
-  for (const e of G.ents.values()) if (e.ws) { send(e.ws, { t: 'shop', ms: RG.shopMs, next, of: G.rounds, kind: roundKind(next), gold2: G.gold2Next }); sendRg(e); }
+  for (const e of G.ents.values()) if (e.ws) { send(e.ws, { t: 'shop', ms: RG.shopMs, next, of: G.rounds, kind: roundKind(next), gold2: G.gold2Next, mut: G.mut }); sendRg(e); }
 }
 // A Goober uses the ability in slot s (0 = Q, 1 = E), looking along d.
 function useAbility(e, s, d, now) {
@@ -972,7 +1003,7 @@ function useAbility(e, s, d, now) {
   else if (k === 'bubble') e.safeUntil = Math.max(e.safeUntil, now + 2000 * P);
   else if (k === 'frenzy') e.frenzyUntil = now + 5000 * P;
   else if (k === 'wave') {
-    explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 70 * P, radius: 6, noSelf: true, ring: true });
+    explode({ id: 0, by: e.id, w: 3, x: e.x, y: e.y + 0.9, z: e.z, dmg: 70 * P, radius: 6, noSelf: true, ring: true, abil: true });
     for (const t of [...G.ents.values(), ...G.mobs]) { // and flings everyone close away, hard enough to go through walls
       if (t === e || !t.alive || (!t.mob && G.mode !== 'pvp' && !G.ffa)) continue;
       const dx = t.x - e.x, dz = t.z - e.z, d = Math.hypot(dx, dz);
@@ -993,7 +1024,7 @@ function useAbility(e, s, d, now) {
     const n = carve(G, { x0: e.x - r, y0: e.y - depth, z0: e.z - r, x1: e.x + r, y1: e.y + 0.3, z1: e.z + r });
     if (n) rubbleRain(e, e.x, e.y, e.z, Math.min(3, n));
   }
-  else if (k === 'bomb') spawnProj(e, 3, [e.x + d[0] * 0.6, e.y + EYE + d[1] * 0.6 - 0.1, e.z + d[2] * 0.6], d, { ...WEAPONS[3], dmg: 150 * P, radius: 8, speed: 21, fuse: 1.6, crit: 0, leech: 0 }); // a lob, not a cannon
+  else if (k === 'bomb') spawnProj(e, 3, [e.x + d[0] * 0.6, e.y + EYE + d[1] * 0.6 - 0.1, e.z + d[2] * 0.6], d, { ...WEAPONS[3], dmg: 150 * P, radius: 8, speed: 21, fuse: 1.6, crit: 0, leech: 0, abil: true }); // a lob, not a cannon
   cast({ t: 'abil', id: e.id, k, ms: k === 'frenzy' ? 5000 * P : k === 'bubble' ? 2000 * P : 0 });
   Powers.onAbility(G, mobApi, e, now);
 }
@@ -1105,7 +1136,7 @@ function tickRoom(now, dt) {
       if (!e.alive || !(dt > 0)) { e.hpx = e.x; e.hpz = e.z; continue; }
       const k = Math.min(1, dt * 5);
       e.hvx = (e.hvx || 0) + (((e.x - (e.hpx ?? e.x)) / dt) - (e.hvx || 0)) * k; e.hvz = (e.hvz || 0) + (((e.z - (e.hpz ?? e.z)) / dt) - (e.hvz || 0)) * k;
-      if (Math.abs(e.hvx) > 40 || Math.abs(e.hvz) > 40) e.hvx = e.hvz = 0; // a teleport (respawn, Blink), not speed
+      if (Math.abs(e.hvx) > 80 || Math.abs(e.hvz) > 80) e.hvx = e.hvz = 0; // a teleport (respawn, Blink), not speed (gods really do go past 40)
       e.hpx = e.x; e.hpz = e.z;
     }
     if (live) part('ram', () => ramTick(now)); // Goobers going fast enough ram what they run into
@@ -1177,10 +1208,11 @@ function joinRoom(ws, room) {
   if (humans().length >= MAX_HUMANS) { sendRooms(ws, `Room ${room.code} is full (${MAX_HUMANS} Goobers). Try another one!`); return; }
   const ent = makeEnt(ws.who.name, ws.who.look, false, ws);
   G.ents.set(ent.id, ent); ws.ent = ent; ws.room = room;
+  if (G.rogue) twists(ent); // this match's mutator and hot items
   if (!G.hostId) G.hostId = ent.id;
   send(ws, { t: 'welcome', id: ent.id, code: G.code, phase: G.phase, settings: G.settings, saved: SAVED, urls: lanUrls(), host: G.hostId });
   cast(roster());
-  if (G.phase === 'shop') { ent.rg.need = G.round + 1 >= RG.classRound; rollOffers(ent); rollDraft(ent); send(ws, { t: 'shop', ms: Math.max(0, G.phaseUntil - Date.now()), next: G.round + 1, of: G.rounds, kind: roundKind(G.round + 1), gold2: G.gold2Next }); sendRg(ent); }
+  if (G.phase === 'shop') { ent.rg.need = G.round + 1 >= RG.classRound; rollOffers(ent); rollDraft(ent); send(ws, { t: 'shop', ms: Math.max(0, G.phaseUntil - Date.now()), next: G.round + 1, of: G.rounds, kind: roundKind(G.round + 1), gold2: G.gold2Next, mut: G.mut }); sendRg(ent); }
   if (G.phase === 'playing') {
     resetForSpawn(ent); placeAtSpawn(ent);
     send(ws, roundMsg(ent));
@@ -1348,7 +1380,7 @@ function onMessage(ws, m) {
       else if (m.t === 'reroll') { // new offers: a re-roll token if you have one, gold if not. The free pick only takes tokens.
         const draft = m.what === 'draft';
         if (draft && (!e.rg.draft || e.rg.draft.some(d => d.sold))) return;
-        if (e.rg.rerolls > 0) e.rg.rerolls--; else if (!draft && e.rg.gold >= RG.price.reroll) e.rg.gold -= RG.price.reroll; else return;
+        if (e.rg.rerolls > 0) e.rg.rerolls--; else if (!draft && e.rg.gold >= rerollCost(e.rg)) e.rg.gold -= rerollCost(e.rg); else return;
         if (draft) rollDraft(e); else rollOffers(e);
       }
       else {

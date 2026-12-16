@@ -31,7 +31,7 @@ export const KIND_NAME = { pvp: '⚔️ Goober vs Goober', pve: '👹 Everyone v
 // ---- weapon modifiers: go on ONE gun (three different ones per gun; the same one again stacks) ----
 export const WMODS = {
   rapid: { name: 'Rapid Fire', icon: '⚡', desc: 'Shoots 25% faster' },
-  heavy: { name: 'Heavy Rounds', icon: '🏋️', desc: '+30% damage, shoots 10% slower' },
+  heavy: { name: 'Heavy Rounds', icon: '🏋️', desc: '+30% damage, shoots 10% slower. Past 3 stacks each one adds half as much' },
   lucky: { name: 'Lucky Shots', icon: '🍀', desc: '20% of hits do double damage' },
   leech: { name: 'Leech', icon: '🧛', desc: 'Heal for 15% of the damage this gun does' },
   wide: { name: 'Big Bang', icon: '💥', desc: 'Explosions 35% bigger. Other guns: 2 extra pellets or +15% damage' },
@@ -61,7 +61,7 @@ export const MYTHICS = {
   phoenix: { name: 'Phoenix', icon: '🐦‍🔥', desc: 'When you would be bonked you rise again on the spot at full health in a burst of fire (once every 45 seconds)' },
   storm: { name: 'Storm Caller', icon: '⛈️', desc: 'Every 4 seconds lightning strikes the 3 nearest enemies within 25 m' },
   midas: { name: 'Midas Touch', icon: '👑', desc: 'Double gold from everything, and every bonk heals you 10' },
-  twin: { name: 'Double Trouble', icon: '👯', desc: 'All your guns do double damage' },
+  twin: { name: 'Double Trouble', icon: '👯', desc: 'Your guns, rams and abilities all do double damage' },
   ghost: { name: 'Ghost Walk', icon: '👻', desc: 'After every bonk nothing can hurt you for 1.5 seconds' },
 };
 
@@ -83,7 +83,7 @@ export const ABILITIES = {
 // ---- ability modifiers: go on ONE ability (three different ones per ability; the same one again stacks) ----
 export const AMODS = {
   quick: { name: 'Quick', icon: '⏱️', desc: 'Ready again 30% sooner' },
-  mighty: { name: 'Mighty', icon: '💪', desc: '40% stronger (damage, healing, distance or time)' },
+  mighty: { name: 'Mighty', icon: '💪', desc: '40% stronger (damage, healing, distance or time). Past 3 stacks each one adds half as much' },
   soothing: { name: 'Soothing', icon: '💗', desc: 'Using it also heals 15 health' },
 };
 // ---- augments: change the Goober itself (buying one again stacks it) ----
@@ -91,17 +91,21 @@ export const AUGMENTS = {
   tank: { name: 'Thick Skin', icon: '🛡️', desc: '+35 max health' },
   swift: { name: 'Zoomy Legs', icon: '👟', desc: 'Run 12% faster' },
   regen: { name: 'Regrow', icon: '🌱', desc: 'Heal 4 health a second when not hurt for 4 seconds' },
-  thorns: { name: 'Spiky', icon: '🌵', desc: 'Anything that bites you takes 20 damage' },
+  thorns: { name: 'Spiky', icon: '🌵', desc: 'Anything that bites or rams you takes 20 damage (and gets your on-hit powers)' },
   greed: { name: 'Gold Magnet', icon: '🧲', desc: '+40% gold from everything' },
-  glass: { name: 'Glass Cannon', icon: '🔮', desc: '+35% damage, but -25 max health' },
-  vamp: { name: 'Vampire', icon: '🦇', desc: 'Heal for 10% of all damage you do' },
+  glass: { name: 'Glass Cannon', icon: '🔮', desc: '+35% damage (all of it), but -25 max health. Past 3 stacks each one adds half as much' },
+  vamp: { name: 'Vampire', icon: '🦇', desc: 'Heal for 10% of all damage you do: guns, rams, abilities and powers' },
   second: { name: 'Second Wind', icon: '🪽', desc: 'Once per round (per stack): instead of getting bonked you drop to 1 health with a 2 second bubble' },
   hops: { name: 'Air Hop', icon: '🦘', desc: 'One extra jump in mid-air (per stack)' },
   gift: { name: 'Parting Gift', icon: '🎁', desc: 'You explode when you get bonked (bigger with every stack)' },
   ready: { name: 'Fidgety', icon: '🌀', desc: 'All abilities are ready 20% sooner' },
-  hunter: { name: 'Gremlin Hunter', icon: '🏹', desc: '+40% damage to gremlins and giants' },
+  hunter: { name: 'Gremlin Hunter', icon: '🏹', desc: '+40% damage to gremlins and giants, from anything you do' },
   ram: { name: 'Battering Ram', icon: '🐏', desc: 'Smashing through walls at speed costs you no health, and every smash or ram knocks out a shockwave: 30 damage within 4 m (+15 per stack). Rams hit 30% harder' },
   demo: { name: 'Demolisher', icon: '🏗️', desc: 'Your bullets wear the map down 50% faster and your blasts dig 40% bigger holes' },
+  // made for builds without guns
+  bumper: { name: 'Bumper Car', icon: '🚗', desc: 'You ram whatever you run into, even at a jog (6 m/s): it hurts them and bounces them away. Each stack: +12 damage per ram and 25% harder bounces' },
+  holster: { name: 'Holstered', icon: '🤜', desc: 'Your guns do half damage, but rams, abilities and powers do +40% (each stack: +40% more). Gun boosts and on-hit powers work on rams and abilities too' },
+  recharge: { name: 'Recharge', icon: '🔋', desc: 'Every bonk takes 1.5 seconds off both ability cooldowns (+1.5 s per stack)' },
 };
 // ---- powers: "WHEN this happens, DO that" ----
 // Powers are built to feed each other. They share a few ideas:
@@ -110,24 +114,41 @@ export const AUGMENTS = {
 //   * anything a power bonks counts as a bonk, so explosions can set off more explosions
 // Every power stacks: each copy makes it stronger (see `per` text). tag = which class boosts it.
 export const POWERS = {
-  chain: { name: 'Chain Lightning', icon: '🌩️', tag: 'elem', desc: '25% of your hits arc lightning to 2 nearby enemies (18 damage)', per: '+1 arc and +6 damage' },
-  burn: { name: 'Hot Shots', icon: '🔥', tag: 'elem', desc: 'Your hits set enemies on fire: 8 damage a second for 3 seconds. Fire spreads when a burning enemy is bonked', per: '+6 damage a second' },
-  frost: { name: 'Brain Freeze', icon: '❄️', tag: 'elem', desc: 'Your hits chill enemies for 2.5 seconds: 35% slower, and they take +25% damage from powers', per: '+1 second' },
+  chain: { name: 'Chain Lightning', icon: '🌩️', tag: 'elem', desc: '25% of your hits (gun, ram or ability) arc lightning to 2 nearby enemies (18 damage)', per: '+1 arc and +6 damage' },
+  burn: { name: 'Hot Shots', icon: '🔥', tag: 'elem', desc: 'Your hits (gun, ram or ability) set enemies on fire: 8 damage a second for 3 seconds. Fire spreads when a burning enemy is bonked', per: '+6 damage a second' },
+  frost: { name: 'Brain Freeze', icon: '❄️', tag: 'elem', desc: 'Your hits (gun, ram or ability) chill enemies for 2.5 seconds: 35% slower, and they take +25% damage from powers', per: '+1 second' },
   trail: { name: 'Comet Trail', icon: '🌠', tag: 'elem', desc: 'Moving faster than 12 m/s leaves a trail of fire that burns enemies who touch it', per: 'trail lasts longer and burns hotter' },
   fireworks: { name: 'Fireworks', icon: '🎆', tag: 'show', desc: 'Everything you bonk explodes: 45 damage within 4.5 m. Yes, that can chain', per: '+20 damage and a bigger blast' },
   showoff: { name: 'Show-off', icon: '🎇', tag: 'show', desc: 'Using an ability sets off a nova around you: 40 damage within 5 m', per: '+25 damage' },
-  seven: { name: 'Lucky Seven', icon: '🎰', tag: 'show', desc: 'Every 7th hit does triple damage with a bang', per: 'one hit sooner (6th, 5th…)' },
+  seven: { name: 'Lucky Seven', icon: '🎰', tag: 'show', desc: 'Every 7th hit (gun, ram or ability) does triple damage with a bang', per: 'one hit sooner (6th, 5th…)' },
   orbit: { name: 'Orbitals', icon: '🪐', tag: 'body', desc: 'A glowing orb circles you and zaps whatever it touches for 14 damage', per: '+1 orb' },
   meteor: { name: 'Meteor Landing', icon: '☄️', tag: 'body', desc: 'Landing from a big fall makes a shockwave. The harder you land, the bigger it is (up to 120 damage)', per: '+40% damage' },
   static: { name: 'Static Field', icon: '⚡', tag: 'body', desc: 'Enemies within 4 m of you take 10 damage a second', per: '+1 m and +5 damage a second' },
-  momentum: { name: 'Momentum', icon: '🏎️', tag: 'body', desc: 'Your guns do up to +50% damage the faster you are moving (full bonus at 22 m/s)', per: '+25% more' },
-  berserk: { name: 'Last Laugh', icon: '😡', tag: 'body', desc: 'Your guns do up to +60% damage the lower your health is', per: '+30% more' },
-  soul: { name: 'Soul Jar', icon: '🫙', tag: 'show', desc: 'Each bonk adds a charge (up to 8): +5% gun damage each. You glow more with every charge. Getting bonked empties the jar', per: '+4 charges' },
+  momentum: { name: 'Momentum', icon: '🏎️', tag: 'body', desc: 'Your guns, rams and abilities do up to +50% damage the faster you are moving (full bonus at 22 m/s). You smash and ram at 1.5 m/s less', per: '+25% more' },
+  berserk: { name: 'Last Laugh', icon: '😡', tag: 'body', desc: 'Your guns, rams and abilities do up to +60% damage the lower your health is', per: '+30% more' },
+  soul: { name: 'Soul Jar', icon: '🫙', tag: 'show', desc: 'Each bonk adds a charge (up to 8): +5% damage each (guns, rams and abilities). You glow more with every charge. Getting bonked empties the jar', per: '+4 charges' },
   slip: { name: 'Slipstream', icon: '💨', tag: 'body', desc: '+8% top speed and +12% grapple pull, you can smash and ram at 1.5 m/s less, and smashing through things no longer slows you down', per: '+8% speed, +12% pull, 1.5 m/s less' },
   rubble: { name: 'Rubble Rain', icon: '🪨', tag: 'show', desc: 'Whenever you break a piece of the map, chunks fly out and hit enemies within 4 m for 16 damage', per: '+10 damage and +1 m' },
-  hoard: { name: 'Dragon Hoard', icon: '🐉', tag: 'show', desc: 'Your guns do +1% damage for every 25 gold you are holding (up to +60%)', per: '+1% per 25 gold (and +30% cap)' },
+  hoard: { name: 'Dragon Hoard', icon: '🐉', tag: 'show', desc: 'Your guns, rams and abilities do +1% damage for every 25 gold you are holding (up to +60%)', per: '+1% per 25 gold (and +30% cap)' },
 };
 // ---- classes: picked once, in the shop before round 3 ----
+// ---- match mutators: every rogue-like match rolls ONE, so no two matches favour the same builds ----
+export const MUTATORS = {
+  bumper: { name: 'Bumper Cars', icon: '🚗', desc: 'Everyone rams at 4 m/s less and rams hit 50% harder' },
+  arcane: { name: 'Arcane Storm', icon: '🔮', desc: 'Abilities are ready 30% sooner and 20% stronger, and ability modifiers turn up twice as often' },
+  wild: { name: 'Wild Elements', icon: '🌪️', desc: 'Fire, frost and lightning powers are 40% stronger and turn up twice as often' },
+  guns: { name: 'Gun Show', icon: '🔫', desc: 'Gun modifiers are 30% cheaper, and signature and legendary ones turn up twice as often' },
+  glass: { name: 'Glass Houses', icon: '🪟', desc: 'Everyone has 25% less health but does 25% more damage' },
+  gold: { name: 'Gold Rush', icon: '💰', desc: '+50% gold from everything and re-rolls cost half' },
+  bodies: { name: 'Big Bodies', icon: '💪', desc: 'Body powers (Orbitals, Meteor, Static, Momentum, Last Laugh, Slipstream) are 40% stronger and turn up twice as often' },
+};
+export const mut = (b, k) => !!b && b.mut === k; // is this match's mutator k?
+// ---- hot items: every match, a handful of things are 30% off and turn up twice as often (see the 🔥 on the shop card) ----
+export const HOT_N = 8, HOT_OFF = 0.7;
+export const isHot = (b, o) => !!b && !!b.hot && b.hot.includes(o.c + ':' + o.k);
+// stacking past 3: each extra copy counts half (so piling on one thing is never the only plan)
+export const soft = n => n <= 3 ? n : 3 + (n - 3) * 0.5;
+
 export const CLASSES = {
   bruiser: { name: 'Bruiser', icon: '🛡️', desc: '+40 max health and you take 15% less damage. Body powers (Orbitals, Meteor Landing, Static Field) are 50% stronger. Smashing through walls costs half the health and your rams hit 40% harder.' },
   speedster: { name: 'Speedster', icon: '🏃', desc: 'Run 15% faster with one extra air hop. Momentum counts double, your grapple reloads twice as fast and pulls 10% harder, and you smash through walls at 3 m/s less with 30% harder rams.' },
@@ -135,7 +156,7 @@ export const CLASSES = {
   sharp: { name: 'Sharpshooter', icon: '🎯', desc: '+20% gun damage, +10% lucky hits on every gun, and headshots do double damage instead of 1.5x.' },
   wizard: { name: 'Wizard', icon: '🧙', desc: 'Abilities are ready 25% sooner and 25% stronger, and every ability use sets off a small nova.' },
   tycoon: { name: 'Tycoon', icon: '💰', desc: '+50% gold, everything in the shop is 20% cheaper, and one extra re-roll every round.' },
-  reaper: { name: 'Reaper', icon: '💀', desc: 'Every bonk heals 15 health and fills a Soul Jar (which holds twice as much). +10% of gun damage healed.' },
+  reaper: { name: 'Reaper', icon: '💀', desc: 'Every bonk heals 15 health and fills a Soul Jar (which holds twice as much). +10% of all damage you do is healed.' },
 };
 // what a class does when it is powered up (the round 6 choice), shown on its card
 export const CLASS_UP = {
@@ -145,7 +166,7 @@ export const CLASS_UP = {
   sharp: '+35% gun damage, +20% lucky hits, headshots do 2.5x',
   wizard: 'Abilities 40% sooner and 45% stronger, a bigger nova on every ability',
   tycoon: '+90% gold, shop 35% cheaper, two extra re-rolls every round',
-  reaper: 'Bonks heal 25, Soul Jar holds three times as much, 18% of gun damage healed',
+  reaper: 'Bonks heal 25, Soul Jar holds three times as much, 18% of all damage healed',
 };
 // class level: 0 = not this class, 1 = has it (as first or second class), 2 = has it powered up
 export const cl = (b, k) => !b ? 0 : b.cls === k ? (b.clsUp ? 2 : 1) : b.xcls && b.xcls.includes(k) ? 1 : 0;
@@ -153,8 +174,13 @@ export const cl = (b, k) => !b ? 0 : b.cls === k ? (b.clsUp ? 2 : 1) : b.xcls &&
 export const lv = (b, k, none, one, two) => { const n = cl(b, k); return n === 2 ? two : n === 1 ? one : none; };
 export const powCount = (b, k) => { let n = 0; if (b && b.pows) for (const a of b.pows) if (a === k) n++; return n; };
 // how strong this Goober's power k is: the class bonus for its kind
-export const powMul = (b, k) => { const t = POWERS[k].tag; return t === 'body' ? lv(b, 'bruiser', 1, 1.5, 1.9) : t === 'elem' ? lv(b, 'pyro', 1, 1.4, 1.7) : 1; };
-export const priceOf = (o, b) => Math.round((o.c === 'gmod' ? RG.price[GMODS[o.k].tier === 3 ? 'gm3' : 'gm2'] : RG.price[o.c]) * lv(b, 'tycoon', 1, 0.8, 0.65));
+export const powMul = (b, k) => { const t = POWERS[k].tag; return t === 'body' ? lv(b, 'bruiser', 1, 1.5, 1.9) * (mut(b, 'bodies') ? 1.4 : 1) : t === 'elem' ? lv(b, 'pyro', 1, 1.4, 1.7) * (mut(b, 'wild') ? 1.4 : 1) : 1; };
+export const priceOf = (o, b) => Math.round((o.c === 'gmod' ? RG.price[GMODS[o.k].tier === 3 ? 'gm3' : 'gm2'] : RG.price[o.c]) * lv(b, 'tycoon', 1, 0.8, 0.65)
+  * (isHot(b, o) ? HOT_OFF : 1) * (mut(b, 'guns') && (o.c === 'wmod' || o.c === 'gmod') ? 0.7 : 1));
+export const rerollCost = b => Math.round(RG.price.reroll * (mut(b, 'gold') ? 0.5 : 1)); // a re-roll bought with gold
+// How hard this Goober's damage from a source hits, from what they own (not counting powers that change during play, see
+// server/powers.js outMul). src = 'gun' | 'ram' | 'abil' | 'pow'. Holstered: guns at half, everything else stronger.
+export const srcMul = (b, src) => { const h = augCount(b, 'holster'); return !h ? 1 : src === 'gun' ? 0.5 : 1 + 0.4 * soft(h); };
 
 // ---- small permanent bonuses found lying around the map ----
 export const STATS = [
@@ -167,11 +193,12 @@ export const STATS = [
 ];
 
 export const newBuild = () => ({ gold: RG.startGold, score: 0, mods: {}, abil: [null, null], amods: {}, augs: [], stats: [0, 0, 0, 0, 0, 0], rerolls: RG.startRerolls, draft: null, pows: [], cls: null, xcls: [], clsUp: false, pend: 0, r6: false, letters: 0, bonk: false,
-  gmods: {}, banish: 0, banned: [], bonkN: 0, pendDouble: 0, pendMyth: null, myth: null, slot: [0, 0] });
+  gmods: {}, banish: 0, banned: [], bonkN: 0, pendDouble: 0, pendMyth: null, myth: null, slot: [0, 0], mut: null, hot: [] });
 // xcls = extra classes (at normal strength); clsUp = the first class is powered up (only ever once); pend = class choices waiting for the next shop;
 // letters = which of B-O-N-K this Goober has found (bits 1, 2, 4, 8); bonkN = how many times they have spelled it (rewards: 1 a class choice,
 // 2 double a power, 3 a mythic power); bonk = all three rewards are done. gmods = tier 2 and 3 gun modifiers per gun; banish = banish tokens;
-// banned = things banished from this Goober's shop ('kind:key'); pendDouble / pendMyth = B-O-N-K choices waiting for the next shop; myth = the mythic power
+// banned = things banished from this Goober's shop ('kind:key'); pendDouble / pendMyth = B-O-N-K choices waiting for the next shop; myth = the mythic power;
+// mut = this match's mutator, hot = this match's hot items ('kind:key'), both set by the server
 export const BONK = 'BONK';
 
 // ---- gamble machines on the map (rogue-like; walk up and press F) ----
@@ -225,14 +252,14 @@ export function bodyStats(b) {
   if (!b) return { maxHp: MAX_HP, speed: 1, jump: 1, dmg: 1, rate: 1, gold: 1, airJumps: 0, abilCd: 1, taken: 1, head: 1.5, grapple: 1, zip: 1 };
   const s = b.stats, n = k => augCount(b, k), god = b.god || 0, slip = powCount(b, 'slip');
   return {
-    maxHp: Math.max(40, MAX_HP + s[0] * 6 + n('tank') * 35 - n('glass') * 25 + lv(b, 'bruiser', 0, 40, 70) + GOD.hp[god]),
+    maxHp: Math.max(40, Math.round((MAX_HP + s[0] * 6 + n('tank') * 35 - n('glass') * 25 + lv(b, 'bruiser', 0, 40, 70) + GOD.hp[god]) * (mut(b, 'glass') ? 0.75 : 1))),
     speed: Math.min(RG.cap.speed * GOD.cap[god], (1 + s[1] * 0.02) * Math.pow(1.12, n('swift')) * lv(b, 'speedster', 1, 1.15, 1.25) * (1 + 0.08 * slip) * GOD.speed[god]),
     jump: (1 + s[4] * 0.03) * GOD.jump[god],
-    dmg: (1 + s[2] * 0.03) * Math.pow(1.35, n('glass')) * lv(b, 'sharp', 1, 1.2, 1.35) * GOD.dmg[god],
+    dmg: (1 + s[2] * 0.03) * Math.pow(1.35, soft(n('glass'))) * GOD.dmg[god] * (mut(b, 'glass') ? 1.25 : 1), // everything you do (Sharpshooter's bonus is in gunFor: guns only)
     rate: 1 + s[3] * 0.03,
-    gold: 1 + 0.4 * n('greed') + lv(b, 'tycoon', 0, 0.5, 0.9) + (b.myth === 'midas' ? 1 : 0),
+    gold: (1 + 0.4 * n('greed') + lv(b, 'tycoon', 0, 0.5, 0.9) + (b.myth === 'midas' ? 1 : 0)) * (mut(b, 'gold') ? 1.5 : 1),
     airJumps: n('hops') + lv(b, 'speedster', 0, 1, 2) + god,
-    abilCd: Math.pow(0.8, n('ready')) * lv(b, 'wizard', 1, 0.75, 0.6),
+    abilCd: Math.pow(0.8, n('ready')) * lv(b, 'wizard', 1, 0.75, 0.6) * (mut(b, 'arcane') ? 0.7 : 1),
     taken: lv(b, 'bruiser', 1, 0.85, 0.75),        // share of damage that gets through
     head: lv(b, 'sharp', 1.5, 2, 2.5),            // headshot multiplier
     grapple: lv(b, 'speedster', 1, 0.5, 0.3),     // grapple reload time
@@ -248,10 +275,13 @@ export const GOD = {
 // `keep` of your speed each time) and ram anything you run into (damage times `ram`). wave = a Battering Ram shockwave's damage.
 export function smashStats(b) {
   const n = k => (b ? augCount(b, k) : 0), p = k => (b ? powCount(b, k) : 0), god = b ? b.god || 0 : 0, L = (k, a, c, d) => (b ? lv(b, k, a, c, d) : a);
-  const min = 17 - n('swift') - 1.5 * p('momentum') - 1.5 * p('slip') - L('speedster', 0, 3, 5) - [0, 4, 7][god];
+  const min = Math.max(8, 17 - n('swift') - 1.5 * p('momentum') - 1.5 * p('slip') - L('speedster', 0, 3, 5) - [0, 4, 7][god]);
   const self = n('ram') ? 0 : 10 * Math.pow(0.75, n('tank')) * L('bruiser', 1, 0.5, 0.25) * [1, 0.3, 0][god];
-  const ram = (1 + 0.4 * p('momentum')) * L('bruiser', 1, 1.4, 1.8) * L('speedster', 1, 1.3, 1.6) * [1, 2, 3][god] * (1 + 0.3 * n('ram'));
-  return { min: Math.max(8, min), self, ram, keep: p('slip') ? 1 : 0.8, wave: n('ram') ? 30 + 15 * (n('ram') - 1) : 0 };
+  // (Momentum's damage bonus reaches rams through outMul now, so it is not counted here as well)
+  const ram = L('bruiser', 1, 1.4, 1.8) * L('speedster', 1, 1.3, 1.6) * [1, 2, 3][god] * (1 + 0.3 * n('ram')) * (b && mut(b, 'bumper') ? 1.5 : 1);
+  // ramMin: rams (into enemies, not walls) start here. Bumper Car: at a jog. bump = extra damage per ram, push = how hard it throws them
+  const bump = n('bumper'), ramMin = bump ? 6 : Math.max(6, min - (b && mut(b, 'bumper') ? 4 : 0));
+  return { min, self, ram, keep: p('slip') ? 1 : 0.8, wave: n('ram') ? 30 + 15 * (n('ram') - 1) : 0, ramMin, bump: 12 * bump, push: 1 + 0.25 * bump };
 }
 
 // Gun number w as this Goober actually fires it. frenzy = the Frenzy ability is running.
@@ -261,15 +291,16 @@ export function gunFor(w, b, frenzy) {
   const W = WEAPONS[w];
   if (!b) return W;
   const m = b.mods[w] || [], st = bodyStats(b), G = { ...W, crit: lv(b, 'sharp', 0, 0.1, 0.2), leech: 0.1 * augCount(b, 'vamp') + lv(b, 'reaper', 0, 0.1, 0.18) };
-  let dmg = st.dmg, rate = st.rate;
+  let dmg = st.dmg * lv(b, 'sharp', 1, 1.2, 1.35) * srcMul(b, 'gun'), rate = st.rate, heavy = 0;
   for (const k of m) {
     if (k === 'rapid') rate *= 1.25;
-    else if (k === 'heavy') { dmg *= 1.3; rate *= 0.9; }
+    else if (k === 'heavy') { heavy++; rate *= 0.9; }
     else if (k === 'lucky') G.crit += 0.2;
     else if (k === 'leech') G.leech += 0.15;
     else if (k === 'wide') { if (W.kind === 'proj') G.radius *= 1.35; else if (W.pellets > 1) G.pellets += 2; else dmg *= 1.15; }
     else if (k === 'steady') { if (W.kind === 'proj') G.speed *= 1.3; else { G.spread *= 0.5; G.range *= 1.4; } }
   }
+  dmg *= Math.pow(1.3, soft(heavy));
   const gm = (b.gmods && b.gmods[w]) || [];
   for (const k of gm) { // tier 2 and 3: this gun's own modifiers (the ones that are not plain numbers are handled by the server, see G.gm)
     if (k === 'p_fan') { rate *= 1.6; G.spread *= 2.4; }
@@ -288,7 +319,7 @@ export function gunFor(w, b, frenzy) {
 // How strong an ability is and how long until it is ready again, in seconds. Modifiers stack: Mighty x1.4 each, Quick -30% each.
 export function abilityFor(k, b) {
   const A = ABILITIES[k], m = (b && b.amods[k]) || [], n = x => m.filter(y => y === x).length;
-  return { ...A, power: Math.pow(1.4, n('mighty')) * lv(b, 'wizard', 1, 1.25, 1.45), cd: A.cd * Math.max(RG.cap.cdMin, Math.pow(0.7, n('quick')) * bodyStats(b).abilCd), heal: 15 * n('soothing') };
+  return { ...A, power: Math.pow(1.4, soft(n('mighty'))) * lv(b, 'wizard', 1, 1.25, 1.45) * (mut(b, 'arcane') ? 1.2 : 1), cd: A.cd * Math.max(RG.cap.cdMin, Math.pow(0.7, n('quick')) * bodyStats(b).abilCd), heal: 15 * n('soothing') };
 }
 
 // What a shop offer is: { c: 'gun' | 'wmod' | 'abil' | 'amod' | 'aug' | 'pow', k: key or gun number }

@@ -126,10 +126,10 @@ export function hurtMob(G, m, byId, amt, w, api) {
   // each gun has a job: rockets and grenades hurt giants more, the shotgun shreds minis
   const horde = m.horde !== undefined;
   amt *= m.armor || 1; m.hurtAt = Date.now(); // Armoured elites (and giants) take less
-  if (horde) { /* gremlins take plain damage */ } else if (!m.mini && (w === 2 || w === 3)) amt *= 1.5; else if (m.mini && w === 1) amt *= 2;
+  if (horde) { /* gremlins take plain damage */ } else if (!m.mini && (w === 2 || w === 3 || w === -20)) amt *= 1.5; // (-20: an ability blast, like a Big Bomb) else if (m.mini && w === 1) amt *= 2;
   const by = G.ents.get(byId);
   if (m.markUntil > Date.now()) amt *= 1.25; // Marked (a Pew Pew modifier)
-  if (by && w >= 0 && api.preHit) amt = api.preHit(by, m, amt, w); // rogue-like powers that ride on gun hits
+  if (by && api.preHit) amt = api.preHit(by, m, amt, w); // rogue-like: damage boosts and on-hit powers (guns, rams, abilities)
   if (!m.alive) return;
   amt = Math.min(Math.round(amt), m.hp);
   if (!(amt > 0)) return;
