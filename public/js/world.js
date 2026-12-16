@@ -60,16 +60,20 @@ export function buildWorldMesh(map, world) {
   const group = new THREE.Group(), T = map.theme, trash = [];
   BED_Y = map.bed || 0;
   const keep = o => { trash.push(o); return o; };
-  const lit = newArr(), glow = newArr();
-
-  const ranges = []; // for each box: [which mesh, first corner, how many corners] so it can be hidden if it gets blown up
+  // The map is cut into square chunks, one mesh each (two if it has glowing bits). The browser then only draws the chunks
+  // that are on screen, and the shadow pass only the ones near you. (It used to be one mesh for the whole map, so all of
+  // it was drawn twice every frame, even what was behind you: the biggest cost on slower graphics chips.)
+  const CHUNK = 60, chunks = new Map();
+  const chunkOf = (x, z) => { const key = Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK); let c = chunks.get(key); if (!c) chunks.set(key, c = { lit: newArr(), glow: newArr(), geo: [null, null] }); return c; };
+  const ranges = []; // for each box: [its chunk, glow?, first corner, how many corners] so it can be hidden if it gets blown up
   map.boxes.forEach((b, i) => {
     if (b.f & 4) { ranges.push(null); return; } // already blown up
-    const A = (b.f & 2) ? glow : lit, v0 = A.pos.length / 3;
-    pushBox(A, b, (b.f & 2) ? 1 : shadeK(i));
-    ranges.push([A === glow ? 1 : 0, v0, A.pos.length / 3 - v0]);
+    const c = chunkOf((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2), gl = (b.f & 2) ? 1 : 0, A = gl ? c.glow : c.lit, v0 = A.pos.length / 3;
+    pushBox(A, b, gl ? 1 : shadeK(i));
+    ranges.push([c, gl, v0, A.pos.length / 3 - v0]);
   });
   const nStatic = map.boxes.length;
+  const lit = newArr(); // (hills)
 
   // hills
   const hillC = new THREE.Color(T.hill), grassC = new THREE.Color(T.grass);
@@ -92,12 +96,17 @@ export function buildWorldMesh(map, world) {
   }
 
   const tex = gridTexture();
-  const litMat = keep(new THREE.MeshLambertMaterial({ vertexColors: true, map: tex }));
-  const litGeo = keep(toGeo(lit)), glowGeo = glow.idx.length ? keep(toGeo(glow)) : null;
-  const mesh = new THREE.Mesh(litGeo, litMat);
-  mesh.castShadow = true; mesh.receiveShadow = true;
-  group.add(mesh);
-  if (glowGeo) group.add(new THREE.Mesh(glowGeo, keep(new THREE.MeshBasicMaterial({ vertexColors: true }))));
+  const litMat = keep(new THREE.MeshLambertMaterial({ vertexColors: true, map: tex })), glowMat0 = keep(new THREE.MeshBasicMaterial({ vertexColors: true }));
+  const addMesh = (A, mat, shadow) => {
+    const geo = keep(toGeo(A)); geo.computeBoundingSphere(); // (now, before any box is hidden far below: that would make the chunk look huge)
+    const m = new THREE.Mesh(geo, mat); m.castShadow = shadow; m.receiveShadow = true; group.add(m); return geo;
+  };
+  if (lit.idx.length) addMesh(lit, litMat, true); // hills
+  for (const c of chunks.values()) {
+    if (c.lit.idx.length) c.geo[0] = addMesh(c.lit, litMat, true);
+    if (c.glow.idx.length) c.geo[1] = addMesh(c.glow, glowMat0, false);
+    c.lit = c.glow = null; // (the corner lists are not needed any more)
+  }
 
   // ground (on newer maps the ground is made of boxes you can blow up; this is the bedrock under all of it)
   const bed = map.bed || 0, size = map.half * 2 + 3, gtex = keep(tex.clone());
@@ -153,9 +162,9 @@ export function buildWorldMesh(map, world) {
 
   // Bits added while playing (what is left when something is blown apart, and rubble) live in tiles of the map,
   // one small mesh per tile, rebuilt when something in that tile changes.
-  const glowMat = keep(new THREE.MeshBasicMaterial({ vertexColors: true }));
+  const glowMat = glowMat0;
   const TILE = 24, tiles = new Map(), tileOf = new Map(), dirtyTiles = new Set();
-  let staticDirty = 0;
+  const staticDirty = new Set(); // chunk geometries with hidden boxes to upload
   const rebuildTile = key => {
     const T0 = tiles.get(key); if (!T0) return;
     for (const m of T0.meshes) { group.remove(m); m.geometry.dispose(); }
@@ -174,10 +183,9 @@ export function buildWorldMesh(map, world) {
     group, sky,
     update(t) {
       clouds.position.x = (t * 1.5) % 120;
-      if (staticDirty) { // hidden boxes: upload the changed corners once a frame, not once per box
-        if (staticDirty & 1) litGeo.attributes.position.needsUpdate = true;
-        if ((staticDirty & 2) && glowGeo) glowGeo.attributes.position.needsUpdate = true;
-        staticDirty = 0;
+      if (staticDirty.size) { // hidden boxes: upload the changed corners once a frame, not once per box
+        for (const geo of staticDirty) geo.attributes.position.needsUpdate = true;
+        staticDirty.clear();
       }
       let n = 0;
       for (const key of dirtyTiles) { rebuildTile(key); dirtyTiles.delete(key); if (++n >= 8) break; }
@@ -192,11 +200,11 @@ export function buildWorldMesh(map, world) {
     hide(i) {
       const key = tileOf.get(i);
       if (key !== undefined) { const T0 = tiles.get(key); if (T0) T0.list.delete(i); dirtyTiles.add(key); tileOf.delete(i); return; }
-      const r = i < nStatic ? ranges[i] : null, geo = r && (r[0] ? glowGeo : litGeo);
+      const r = i < nStatic ? ranges[i] : null, geo = r && r[0].geo[r[1]];
       if (!geo) return;
-      const p = geo.attributes.position;
-      for (let k = 0; k < r[2]; k++) p.setXYZ(r[1] + k, 0, -500, 0);
-      ranges[i] = null; staticDirty |= r[0] ? 2 : 1;
+      const p = geo.attributes.position, y = -500; // (squashed to one point far below: invisible)
+      for (let k = 0; k < r[3]; k++) p.setXYZ(r[2] + k, 0, y, 0);
+      ranges[i] = null; staticDirty.add(geo);
     },
     // show box i of map.boxes (just added)
     add(i) {
@@ -362,7 +370,15 @@ export function makePickup(p) {
       }
     },
     setOn(on) { p.on = on; g.visible = on; },
+    // far away: only the light beam (what you see across the map anyway) is drawn, and nothing is animated
+    setFar(far) {
+      if (far === this.far) return;
+      this.far = far;
+      const keep = new Set([beacon, ltr && ltr.beam, ltr && ltr.sp, bonus && bonus.beam, mac && mac.beam]);
+      for (const ch of g.children) if (!keep.has(ch)) ch.visible = !far && (!mac || ch !== mac.shout || mac.shoutUntil > 0);
+    },
     update(t) {
+      if (this.far && !ltr) return;
       if (mac) {
         const spinning = t < mac.spinEnd;
         if (spinning) { // reels flick through faces, the lever is down

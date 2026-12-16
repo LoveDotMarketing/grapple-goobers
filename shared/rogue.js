@@ -100,7 +100,7 @@ export const AUGMENTS = {
   gift: { name: 'Parting Gift', icon: '🎁', desc: 'You explode when you get bonked (bigger with every stack)' },
   ready: { name: 'Fidgety', icon: '🌀', desc: 'All abilities are ready 20% sooner' },
   hunter: { name: 'Gremlin Hunter', icon: '🏹', desc: '+40% damage to gremlins and giants, from anything you do' },
-  ram: { name: 'Battering Ram', icon: '🐏', desc: 'Smashing through walls at speed costs you no health, and every smash or ram knocks out a shockwave: 30 damage within 4 m (+15 per stack). Rams hit 30% harder' },
+  ram: { name: 'Battering Ram', icon: '🐏', desc: 'Every smash through a wall or ram knocks out a shockwave: 30 damage within 4 m (+15 per stack). Rams hit 30% harder' },
   demo: { name: 'Demolisher', icon: '🏗️', desc: 'Your bullets wear the map down 50% faster and your blasts dig 40% bigger holes' },
   // made for builds without guns
   bumper: { name: 'Bumper Car', icon: '🚗', desc: 'You ram whatever you run into, even at a jog (6 m/s): it hurts them and bounces them away. Each stack: +12 damage per ram and 25% harder bounces' },
@@ -150,7 +150,7 @@ export const isHot = (b, o) => !!b && !!b.hot && b.hot.includes(o.c + ':' + o.k)
 export const soft = n => n <= 3 ? n : 3 + (n - 3) * 0.5;
 
 export const CLASSES = {
-  bruiser: { name: 'Bruiser', icon: '🛡️', desc: '+40 max health and you take 15% less damage. Body powers (Orbitals, Meteor Landing, Static Field) are 50% stronger. Smashing through walls costs half the health and your rams hit 40% harder.' },
+  bruiser: { name: 'Bruiser', icon: '🛡️', desc: '+40 max health and you take 15% less damage. Body powers (Orbitals, Meteor Landing, Static Field) are 50% stronger. Your rams hit 40% harder.' },
   speedster: { name: 'Speedster', icon: '🏃', desc: 'Run 15% faster with one extra air hop. Momentum counts double, your grapple reloads twice as fast and pulls 10% harder, and you smash through walls at 3 m/s less with 30% harder rams.' },
   pyro: { name: 'Elementalist', icon: '🧪', desc: 'Fire, frost and lightning powers are 40% stronger and last 50% longer, and the fire, water and ice you leave on the map is 40% more. Your hits can burn even without Hot Shots.' },
   sharp: { name: 'Sharpshooter', icon: '🎯', desc: '+20% gun damage, +10% lucky hits on every gun, and headshots do double damage instead of 1.5x.' },
@@ -271,12 +271,12 @@ export const GOD = {
   name: ['', 'DEMIGOD', 'ALMIGHTY'], icon: ['', '⚡', '👑'],
   hp: [0, 40, 80], speed: [1, 1.2, 1.35], cap: [1, 1.2, 1.35], jump: [1, 1.3, 1.5], dmg: [1, 1.15, 1.3], zip: [1, 1.15, 1.3],
 };
-// Smashing and ramming: moving at least `min` m/s you smash through walls, roofs and floors (losing `self` health and keeping
+// Smashing and ramming: moving at least `min` m/s you smash through walls, roofs and floors (it never costs you health; you keep
 // `keep` of your speed each time) and ram anything you run into (damage times `ram`). wave = a Battering Ram shockwave's damage.
 export function smashStats(b) {
   const n = k => (b ? augCount(b, k) : 0), p = k => (b ? powCount(b, k) : 0), god = b ? b.god || 0 : 0, L = (k, a, c, d) => (b ? lv(b, k, a, c, d) : a);
   const min = Math.max(8, 17 - n('swift') - 1.5 * p('momentum') - 1.5 * p('slip') - L('speedster', 0, 3, 5) - [0, 4, 7][god]);
-  const self = n('ram') ? 0 : 10 * Math.pow(0.75, n('tank')) * L('bruiser', 1, 0.5, 0.25) * [1, 0.3, 0][god];
+  const self = 0; // crashing through walls yourself never hurts you (it used to cost 10 a wall, the main way new players died in round 1)
   // (Momentum's damage bonus reaches rams through outMul now, so it is not counted here as well)
   const ram = L('bruiser', 1, 1.4, 1.8) * L('speedster', 1, 1.3, 1.6) * [1, 2, 3][god] * (1 + 0.3 * n('ram')) * (b && mut(b, 'bumper') ? 1.5 : 1);
   // ramMin: rams (into enemies, not walls) start here. Bumper Car: at a jog. bump = extra damage per ram, push = how hard it throws them

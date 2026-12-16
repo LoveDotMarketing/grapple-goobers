@@ -133,12 +133,16 @@ function settle(G, fresh, v) {
   const ok = new Set();
   for (const s0 of start) {
     if (ok.has(s0) || W.bx[s0 * 6 + 4] < -9000) continue;
-    const comp = [s0], seen = new Set([s0]);
+    // Depth first, lowest piece first: whatever holds a piece up is nearly always below it, so this reaches the ground in a
+    // few steps instead of searching the whole building outwards (this check was the server's biggest cost in a busy final)
+    const comp = [s0], seen = new Set([s0]), stack = [s0];
     let held = false;
-    for (let k = 0; k < comp.length; k++) {
-      const s = comp[k];
+    while (stack.length) {
+      const s = stack.pop();
       if (ok.has(s) || rooted(G, B[W.idx[s]]) || comp.length > SEARCH) { held = true; break; }
-      for (const t of near(W, s)) if (!seen.has(t)) { seen.add(t); comp.push(t); }
+      const nb = near(W, s).filter(t => !seen.has(t));
+      nb.sort((p, q) => W.bx[q * 6 + 1] - W.bx[p * 6 + 1]); // highest first on the stack, so the lowest is taken next
+      for (const t of nb) { seen.add(t); comp.push(t); stack.push(t); }
     }
     if (held) { for (const s of comp) ok.add(s); continue; }
     collapse(G, comp);

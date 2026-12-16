@@ -11,7 +11,7 @@ export class FX {
     this.mesh.frustumCulled = false;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.p = new Float32Array(N * 3); this.v = new Float32Array(N * 3);
-    this.life = new Float32Array(N); this.max = new Float32Array(N); this.size = new Float32Array(N); this.grav = new Float32Array(N);
+    this.life = new Float32Array(N); this.max = new Float32Array(N); this.size = new Float32Array(N); this.grav = new Float32Array(N); this.col = new Uint32Array(N);
     this.next = 0;
     this.m4 = new THREE.Matrix4(); this.c = new THREE.Color();
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -42,11 +42,11 @@ export class FX {
     this.p[i * 3] = x; this.p[i * 3 + 1] = y; this.p[i * 3 + 2] = z;
     this.v[i * 3] = vx; this.v[i * 3 + 1] = vy; this.v[i * 3 + 2] = vz;
     this.life[i] = this.max[i] = life; this.size[i] = size; this.grav[i] = grav;
-    this.mesh.setColorAt(i, this.c.setHex(color));
-    this.mesh.instanceColor.needsUpdate = true;
+    this.col[i] = color;
   }
 
   burst(x, y, z, n, colors, speed, life, size, grav = 14) {
+    n = Math.ceil(n * (this.lod ?? 1)); // lower graphics settings throw fewer bits
     for (let k = 0; k < n; k++) {
       const a = Math.random() * Math.PI * 2, u = Math.random() * 2 - 1, s = Math.sqrt(1 - u * u), sp = speed * (0.35 + Math.random() * 0.65);
       this.spark(x, y, z, Math.cos(a) * s * sp, u * sp + speed * 0.35, Math.sin(a) * s * sp, life * (0.6 + Math.random() * 0.4), size * (0.6 + Math.random() * 0.7), grav, colors[(Math.random() * colors.length) | 0]);
@@ -68,21 +68,28 @@ export class FX {
     this.burst(x, y, z, 14, [0x666666, 0x999999], 5, 1.3, 0.5, -1.5);
   }
 
+  // Only the live bits are drawn: they are packed into the first slots of the mesh each frame (before, all 900 slots were
+  // drawn every frame, live or not)
   update(dt) {
-    const { p, v, life, max, size, grav, m4 } = this;
+    const { p, v, life, max, size, grav, m4, col } = this;
+    let j = 0, lastC = -1;
     for (let i = 0; i < N; i++) {
       if (life[i] <= 0) continue;
       life[i] -= dt;
       const o = i * 3;
-      if (life[i] <= 0) { m4.makeScale(0, 0, 0); this.mesh.setMatrixAt(i, m4); continue; }
+      if (life[i] <= 0) continue;
       v[o + 1] -= grav[i] * dt;
       p[o] += v[o] * dt; p[o + 1] += v[o + 1] * dt; p[o + 2] += v[o + 2] * dt;
       if (p[o + 1] < 0.03) { p[o + 1] = 0.03; v[o + 1] *= -0.35; v[o] *= 0.6; v[o + 2] *= 0.6; }
       const s = size[i] * Math.min(1, (life[i] / max[i]) * 2.2);
       m4.makeScale(s, s, s); m4.setPosition(p[o], p[o + 1], p[o + 2]);
-      this.mesh.setMatrixAt(i, m4);
+      this.mesh.setMatrixAt(j, m4);
+      if (col[i] !== lastC) { lastC = col[i]; this.c.setHex(lastC); }
+      this.mesh.setColorAt(j, this.c);
+      j++;
     }
-    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.count = j;
+    if (j) { this.mesh.instanceMatrix.needsUpdate = true; this.mesh.instanceColor.needsUpdate = true; }
     for (const l of this.tracers) {
       if (!l.visible) continue;
       l.userData.life -= dt; l.material.opacity = Math.max(0, l.userData.life / 0.1) * 0.9;

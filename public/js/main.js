@@ -20,7 +20,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const angDiff = (a, b) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; };
 const rnd = n => (Math.random() * n) | 0;
 
-const opts = Object.assign({ sens: 1, vol: 0.6, shadows: true, outlines: true }, load('gg_opts', {}));
+const opts = Object.assign({ sens: 1, vol: 0.6, shadows: true, outlines: true, gfx: 'auto' }, load('gg_opts', {}));
 OUTLINE.visible = !!opts.outlines;
 const look = { h: rnd(PART_COUNT), t: rnd(PART_COUNT), l: rnd(PART_COUNT) };
 {
@@ -31,7 +31,7 @@ setVolume(opts.vol);
 
 // ---------------- renderer ----------------
 const canvas = $('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: opts.gfx !== 'low', powerPreference: 'high-performance' }); // (smoothing edges costs a lot on weak chips; Low turns it off from the next page load)
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -87,7 +87,7 @@ const me = {
   hp: MAX_HP, alive: false, inv: 1, cur: 0, boosts: [0, 0, 0], nextFire: 0, burstLeft: 0, burstAt: 0, grappleReady: 0, gHeld: false, jumpHeld: false, safe: false, abilAt: [0, 0], abilCd: [0, 0], frenzyUntil: 0, duck: false, sliding: false, wallT: 0, duckK: 0,
 };
 const K = {}, mouse = { l: false, r: false };
-window.__gg = { S, me, K, mouse, hordeView }; // handy for debugging in the browser console
+window.__gg = { S, me, K, mouse, hordeView }; // handy for debugging in the browser console (renderer and scene are added below)
 
 const send = o => { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); };
 const r2 = v => Math.round(v * 100) / 100;
@@ -168,7 +168,7 @@ function loadMap(map) {
   S.map = map; S.world = new World(map);
   S.wm = buildWorldMesh(map, S.world); scene.add(S.wm.group);
   const T = map.theme;
-  scene.fog = new THREE.Fog(T.skyBot, 90, 620);
+  scene.fog = new THREE.Fog(T.skyBot, 90, 620); applyView();
   scene.background = new THREE.Color(T.skyBot);
   hemi.color.set(0xffffff).lerp(new THREE.Color(T.skyTop), 0.15);
   hemi.groundColor.set(T.walk).lerp(new THREE.Color(0xffffff), 0.3);
@@ -639,7 +639,7 @@ const H = {
     const god = m.b.god || 0;
     if (god !== (S.godShown || 0)) { // the last two rounds: you are a god now
       S.godShown = god;
-      if (god) setTimeout(() => { UI.announce(`${GOD.icon[god]} YOU ARE ${god > 1 ? 'ALMIGHTY' : 'A DEMIGOD'}!`, god > 1 ? 'Even faster, even stronger: you smash through buildings almost at a run, it costs you nothing, and your rams hit three times as hard' : 'Faster, stronger, an extra air jump, and you smash through walls at lower speed for less damage', 4500); sfx.win(); }, 9000);
+      if (god) setTimeout(() => { UI.announce(`${GOD.icon[god]} YOU ARE ${god > 1 ? 'ALMIGHTY' : 'A DEMIGOD'}!`, god > 1 ? 'Even faster, even stronger: you smash through buildings almost at a run and your rams hit three times as hard' : 'Faster, stronger, an extra air jump, and you smash through walls at lower speed', 4500); sfx.win(); }, 9000);
     }
     if (me.inv !== m.inv) { me.inv = m.inv; UI.hudWeapons(me.inv, me.cur); }
     UI.hudHealth(me.hp); RUI.hudBuild(S); machinePrices();
@@ -1034,9 +1034,16 @@ $('resumeBtn').onclick = () => { initAudio(); lock(); };
 $('oSens').value = opts.sens; $('oVol').value = opts.vol; $('oShadow').checked = !!opts.shadows;
 $('oSens').oninput = e => { opts.sens = Number(e.target.value); store('gg_opts', opts); };
 $('oVol').oninput = e => { opts.vol = Number(e.target.value); setVolume(opts.vol); store('gg_opts', opts); };
-$('oShadow').onchange = e => { opts.shadows = e.target.checked; sun.castShadow = opts.shadows; store('gg_opts', opts); };
+$('oShadow').onchange = e => { opts.shadows = e.target.checked; store('gg_opts', opts); applyGfx(); };
+$('oGfx').value = opts.gfx;
+$('oGfx').onchange = e => { // Auto, or a fixed level
+  opts.gfx = e.target.value; store('gg_opts', opts);
+  GFX.auto = opts.gfx === 'auto'; GFX.scale = 1; GFX.drops = [0, 0, 0]; GFX.holdUntil = 0;
+  GFX.level = opts.gfx === 'low' ? 0 : opts.gfx === 'high' ? 2 : opts.gfx === 'medium' ? 1 : GFX.level;
+  applyGfx();
+};
 $('oOutline').checked = !!opts.outlines;
-$('oOutline').onchange = e => { opts.outlines = e.target.checked; OUTLINE.visible = opts.outlines; store('gg_opts', opts); };
+$('oOutline').onchange = e => { opts.outlines = e.target.checked; store('gg_opts', opts); applyGfx(); };
 
 // ---------------- my player ----------------
 const aim = { x: 0, y: 0, z: -1 };
@@ -1368,6 +1375,71 @@ function updateHud(now) {
   }
 }
 
+
+// ---------------- graphics quality ----------------
+// Three levels (0 low, 1 medium, 2 high) and a render scale (share of the screen's pixels drawn). "Auto" (the default) starts
+// at medium and watches how long frames take: too slow and it draws fewer pixels, then drops a level (shadows go first);
+// smooth for a while and it steps back up. The busiest round (the final) is where this matters most.
+const LEVELS = [
+  // shadowEvery: redraw the shadows every this many frames (things move little in one frame, and it halves the shadow work)
+  { name: 'Low', scale: 0.7, shadows: 0, shadowEvery: 1, fog: [55, 230], far: 300, pickFar: 38, outlines: false, wx: 0.35, fx: 0.5 },
+  { name: 'Medium', scale: 1, shadows: 1024, shadowEvery: 2, fog: [80, 420], far: 650, pickFar: 55, outlines: true, wx: 0.7, fx: 0.8 },
+  { name: 'High', scale: 1.5, shadows: 2048, shadowEvery: 1, fog: [90, 620], far: 3000, pickFar: 80, outlines: true, wx: 1, fx: 1 },
+];
+const GFX = { level: opts.gfx === 'low' ? 0 : opts.gfx === 'high' ? 2 : 1, scale: 1, auto: opts.gfx === 'auto', frames: 0, ms: 0, at: performance.now(), good: 0, holdUntil: 0, drops: [0, 0, 0] };
+function applyGfx() {
+  const L = LEVELS[GFX.level], dpr = window.devicePixelRatio || 1;
+  renderer.setPixelRatio(Math.max(0.5, Math.min(dpr, L.scale) * GFX.scale));
+  const sh = opts.shadows && L.shadows > 0;
+  if (sun.castShadow !== sh || (sh && sun.shadow.mapSize.x !== L.shadows)) {
+    sun.castShadow = sh;
+    if (sh && sun.shadow.mapSize.x !== L.shadows) { sun.shadow.mapSize.set(L.shadows, L.shadows); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+    const type = L.shadows >= 2048 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (renderer.shadowMap.type !== type) { renderer.shadowMap.type = type; scene.traverse(o => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; }); }
+  }
+  OUTLINE.visible = opts.outlines && L.outlines;
+  elemView.wxScale = L.wx; if (elemView.wx) elemView.setWeather(elemView.wx);
+  fx.lod = L.fx;
+  applyView();
+  const el = $('oGfxNow'); if (el) el.textContent = GFX.auto ? `(now ${L.name}${GFX.scale < 1 ? `, ${Math.round(GFX.scale * 100)}% resolution` : ''})` : '';
+}
+// how far you can see: the fog, and the camera stops drawing just past it (so far-off chunks of the map are skipped)
+function applyView() {
+  const L = LEVELS[GFX.level];
+  if (scene.fog) { scene.fog.near = L.fog[0]; scene.fog.far = L.fog[1]; }
+  camera.far = L.far; camera.updateProjectionMatrix();
+  hordeView.cam = camera.position; hordeView.far = L.fog[1] + 10;
+  if (S.wm && S.wm.sky) S.wm.sky.scale.setScalar(Math.min(1, L.far * 0.9 / 1400)); // the sky dome has to stay inside what the camera draws
+}
+// Auto: called every frame while playing. Looks at the last 2 seconds of frame times.
+function autoGfx(dtMs, now) {
+  if (!GFX.auto || document.hidden) return;
+  GFX.frames++; GFX.ms += Math.min(100, dtMs);
+  if (now - GFX.at < 2000) return;
+  const avg = GFX.ms / GFX.frames; GFX.frames = 0; GFX.ms = 0; GFX.at = now;
+  if (avg > 25) { // under about 40 frames a second: draw fewer pixels first, then drop a level
+    GFX.good = 0; GFX.holdUntil = now + 30000;
+    if (GFX.scale > 0.75) GFX.scale = Math.max(0.7, GFX.scale - 0.15);
+    else if (GFX.level > 0) { GFX.drops[GFX.level]++; GFX.level--; GFX.scale = 1; }
+    else if (GFX.scale > 0.55) GFX.scale = Math.max(0.55, GFX.scale - 0.1);
+    else return;
+    applyGfx();
+  } else if (avg < 18.5 && now > GFX.holdUntil) { // smooth (about 55+ frames a second) for 3 checks in a row: step back up
+    if (++GFX.good < 3) return;
+    GFX.good = 0;
+    if (GFX.scale < 1) GFX.scale = Math.min(1, GFX.scale + 0.15);
+    else if (GFX.level < 2 && GFX.drops[GFX.level + 1] < 2) { GFX.level++; GFX.scale = 0.85; } // (a level that was too slow twice is not tried again)
+    else return;
+    applyGfx();
+  } else GFX.good = 0;
+}
+// pickups far away show only their light beam (checked a few times a second, not every frame)
+function farPickups() {
+  if (S.frameNo % 8 || !S.pickups) return;
+  const R = LEVELS[GFX.level].pickFar, cx = camera.position.x, cz = camera.position.z;
+  for (const p of S.pickups) p.setFar(Math.hypot(p.p.x - cx, p.p.z - cz) > R);
+}
+applyGfx();
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
@@ -1376,7 +1448,8 @@ function frame(now) {
   if (!inGameView()) return;
   S.frameNo++;
   const t = now / 1000;
-  if (S.phase === 'playing') { updateMe(dt, now); tryFire(now); netSend(now); }
+  if (S.phase === 'playing') { updateMe(dt, now); tryFire(now); netSend(now); autoGfx(dt * 1000, now); }
+  farPickups();
   updateRemotes(dt, t);
   if (myBody.rag) {
     if (me.alive || S.phase !== 'playing') endRag(myBody);
@@ -1393,8 +1466,10 @@ function frame(now) {
   S.wm.update(t);
   updateCamera(dt, now, t);
   updateHud(now);
+  renderer.shadowMap.autoUpdate = false; if (S.frameNo % LEVELS[GFX.level].shadowEvery === 0) renderer.shadowMap.needsUpdate = true;
   renderer.clear();
   renderer.render(scene, camera);
   if (S.phase === 'playing' && me.alive) { renderer.clearDepth(); renderer.render(vmScene, vmCam); }
 }
 requestAnimationFrame(frame);
+Object.assign(window.__gg, { renderer, scene, fx, elemView, GFX });

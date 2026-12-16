@@ -21,9 +21,10 @@ export class HordeView {
   }
   // list: gremlins { type, x, y, z, yaw, phase, flash, pop, st }. t = seconds. st 1 = fuse lit, 2 = leaping.
   draw(list, t) {
-    const n = this.sets.map(() => 0);
+    const n = this.sets.map(() => 0), C = this.cam, F2 = this.far ? this.far * this.far : 0; // (cam, far: set by the graphics level; past the fog nothing is drawn)
     for (const o of list) {
       const set = this.sets[o.type]; if (!set || n[o.type] >= MAX) continue;
+      if (F2 && C && (o.x - C.x) ** 2 + (o.z - C.z) ** 2 > F2) continue;
       const T = set.T, fuse = o.st === 1, air = o.st === 2;
       // walkers waddle and hop, bats bob and flap-wobble, leapers stretch, a lit boomer swells and blinks
       const hop = T.fly ? 0.5 + Math.sin(t * 9 + o.phase) * 0.5 : air ? 1 : Math.abs(Math.sin(o.phase));

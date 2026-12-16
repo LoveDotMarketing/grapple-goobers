@@ -17,7 +17,7 @@ export class ElemView {
     this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.s = new THREE.Vector3(); this.p = new THREE.Vector3(); this.c = new THREE.Color();
     this.fireList = [];
     // weather: rain streaks or snowflakes around the camera, or heat embers
-    this.wx = null; this.wxN = 520;
+    this.wx = null; this.wxN = 520; this.wxScale = 1; // wxScale: share of the weather particles drawn (lower graphics settings draw fewer)
     this.wxMesh = mk(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }));
     this.wxP = new Float32Array(this.wxN * 3); this.wxInit = false;
     // hazards: fuel barrels, hydrants, cryo tanks
@@ -25,7 +25,7 @@ export class ElemView {
   }
   clear() { this.cells.clear(); this.dirty = true; for (const h of this.hz) if (h.g) this.scene.remove(h.g); this.hz = []; this.gush = []; this.bolts = []; }
   // the round's weather: 'rain' | 'heat' | 'snow'
-  setWeather(k) { this.wx = k; this.wxInit = false; this.wxMesh.count = k === 'rain' || k === 'snow' ? this.wxN : 0; this.wxMesh.material.color.setHex(k === 'snow' ? 0xffffff : 0x9fd0ff); }
+  setWeather(k) { this.wx = k; this.wxInit = false; this.wxMesh.count = k === 'rain' || k === 'snow' ? Math.round(this.wxN * this.wxScale) : 0; this.wxMesh.material.color.setHex(k === 'snow' ? 0xffffff : 0x9fd0ff); }
   // hazards on this map: [[kind, x, y, z, alive], ...] (0 fuel barrel, 1 hydrant, 2 cryo tank)
   setHazards(list) {
     for (const h of this.hz) if (h.g) this.scene.remove(h.g);
@@ -108,7 +108,7 @@ export class ElemView {
     const w = this.wx;
     if (w === 'heat') { if (Math.random() < dt * 12) this.fx.spark(cx + (Math.random() - 0.5) * 30, cy - 1 + Math.random() * 3, cz + (Math.random() - 0.5) * 30, (Math.random() - 0.5), 1 + Math.random(), (Math.random() - 0.5), 2.5, 0.06, -0.5, Math.random() < 0.5 ? 0xff8a1f : 0xffd23f); return; }
     if (w !== 'rain' && w !== 'snow') return;
-    const under = cy < -2.5, P = this.wxP, N = this.wxN, m4 = this.m4, s = this.s, p = this.p, q = this.q, R = 22, top = cy + 14;
+    const under = cy < -2.5, P = this.wxP, N = this.wxMesh.count, m4 = this.m4, s = this.s, p = this.p, q = this.q, R = 22, top = cy + 14;
     this.wxMesh.visible = !under; if (under) return;
     if (!this.wxInit) { this.wxInit = true; for (let i = 0; i < N; i++) { P[i * 3] = cx + (Math.random() - 0.5) * 2 * R; P[i * 3 + 1] = cy - 4 + Math.random() * 18; P[i * 3 + 2] = cz + (Math.random() - 0.5) * 2 * R; } }
     const fall = w === 'rain' ? 26 : 2.4, t = performance.now() / 1000;

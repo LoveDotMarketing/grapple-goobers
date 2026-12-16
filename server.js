@@ -119,14 +119,21 @@ const r2 = v => Math.round(v * 100) / 100;
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = rand(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const humans = () => [...G.ents.values()].filter(e => !e.bot);
 
-function send(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+// TICK_LOG=1 (testing): also count what goes out over the network, by message type
+const NET = { bytes: 0, by: {} };
+const netCount = (obj, s, n) => { if (!PROF || !n) return; NET.bytes += s.length * n; const k = obj.t || '?', o = NET.by[k] || (NET.by[k] = [0, 0]); o[0] += n; o[1] += s.length * n; };
+// Only big messages (a new map, a round start) are compressed. Compressing the small ones that go out 20 times a second cost
+// a lot of server time (once per player per message) and saved little.
+const ZIP_OVER = 16384, zip = s => ({ compress: s.length > ZIP_OVER });
+function send(ws, obj) { if (ws && ws.readyState === 1) { const s = JSON.stringify(obj); ws.send(s, zip(s)); netCount(obj, s, 1); } }
 function cast(obj, exceptId) {
-  const s = JSON.stringify(obj);
-  for (const e of G.ents.values()) if (e.ws && e.id !== exceptId && e.ws.readyState === 1) e.ws.send(s);
+  const s = JSON.stringify(obj), o = zip(s); let n = 0;
+  for (const e of G.ents.values()) if (e.ws && e.id !== exceptId && e.ws.readyState === 1) { e.ws.send(s, o); n++; }
+  netCount(obj, s, n);
 }
 function castAll(obj) { // to every player in every room
   const s = JSON.stringify(obj);
-  for (const r of rooms.values()) for (const e of r.ents.values()) if (e.ws && e.ws.readyState === 1) e.ws.send(s);
+  for (const r of rooms.values()) for (const e of r.ents.values()) if (e.ws && e.ws.readyState === 1) e.ws.send(s, zip(s));
 }
 function roomList() { // the open rooms, for the room picker
   const out = [];
@@ -352,7 +359,7 @@ function nextRound() {
   }
   if (!map) {
     const size = SIZES[s.size] ? s.size : ['small', 'medium', 'large'][rand(3)];
-    map = generateMap((Math.random() * 4294967296) >>> 0, size);
+    map = generateMap(Number(process.env.TEST_SEED) || ((Math.random() * 4294967296) >>> 0), size); // (TEST_SEED: the same map every time, for measuring)
   }
   G.mapJson = JSON.stringify(map); // the map as it was before anything got broken (this is what "save this map" keeps)
   G.map = map; G.world = new World(map); G.nav = new NavGrid(G.world);
@@ -687,7 +694,7 @@ function smashAt(e, p, v, ground, now) {
   else for (let s = -0.3; s < 3.6; s += 1.1) { const x = p[0] + dx * s, z = p[2] + dz * s; n += carve(G, { x0: x - 0.85, y0: p[1] + 0.12, z0: z - 0.85, x1: x + 0.85, y1: p[1] + 2.15, z1: z + 0.85 }); }
   if (!n) return;
   cast({ t: 'smashfx', id: e.id, x: r2(p[0]), y: r2(p[1] + 1), z: r2(p[2]), s: r2(sp) });
-  if (launched) damage(e, e.knockBy, 12 + sp * 0.7, -14); // slammed through it by somebody: their hit
+  if (launched && e.slamAt !== e.knockAt) { e.slamAt = e.knockAt; damage(e, e.knockBy, Math.min(25, 6 + sp * 0.35), -14); } // slammed through it by somebody: their hit (once per throw, not every wall)
   else if (st.self > 0) damage(e, e.id, st.self, -13);
   if (st.wave && e.alive) ramWave(e, p[0], p[1] + 1, p[2], st.wave, now); // Battering Ram
 }
@@ -1090,7 +1097,8 @@ function respawn(e) {
 
 // ---------------- main loop ----------------
 let lastTick = Date.now();
-const TICK_LOG = !!process.env.TICK_LOG; // testing: print how long server ticks take
+const TICK_LOG = !!process.env.TICK_LOG; // testing: print how long server ticks take, part by part, and what goes over the network
+const PROF = TICK_LOG, PART_MS = {};
 function tick() {
   const now = Date.now(), dt = Math.min(0.1, (now - lastTick) / 1000);
   lastTick = now;
@@ -1098,7 +1106,12 @@ function tick() {
     G = room;
     const t0 = TICK_LOG ? performance.now() : 0;
     try { tickRoom(now, dt); } catch (err) { console.error('tick error', err); }
-    if (TICK_LOG) { const ms = performance.now() - t0; room.tickMax = Math.max(room.tickMax || 0, ms); room.tickSum = (room.tickSum || 0) + ms; room.tickN = (room.tickN || 0) + 1; if (room.tickN % 150 === 0) { console.log(`tick avg ${(room.tickSum / room.tickN).toFixed(2)} ms, worst ${room.tickMax.toFixed(1)} ms, boxes ${room.map ? room.map.boxes.length : 0}`); room.tickMax = 0; } }
+    if (TICK_LOG) { const ms = performance.now() - t0; room.tickMax = Math.max(room.tickMax || 0, ms); room.tickSum = (room.tickSum || 0) + ms; room.tickN = (room.tickN || 0) + 1; if (room.tickN % 150 === 0) {
+      console.log(`tick avg ${(room.tickSum / room.tickN).toFixed(2)} ms, worst ${room.tickMax.toFixed(1)} ms, boxes ${room.map ? room.map.boxes.length : 0}, round ${room.round} ${room.mode}${room.ffa ? ' ffa' : ''}, mobs ${room.mobs ? room.mobs.filter(m => m.alive).length : 0}, projs ${room.projs ? room.projs.length : 0}`);
+      console.log('  parts ms/tick: ' + Object.entries(PART_MS).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${(v / 150).toFixed(2)}`).join(', '));
+      console.log(`  net ${(NET.bytes / 5 / 1024).toFixed(1)} KB/s out: ` + Object.entries(NET.by).sort((a, b) => b[1][1] - a[1][1]).slice(0, 10).map(([k, v]) => `${k} ${v[0]}x ${(v[1] / 5 / 1024).toFixed(1)}KB/s`).join(', '));
+      room.tickMax = 0; for (const k in PART_MS) PART_MS[k] = 0; NET.bytes = 0; NET.by = {};
+    } }
   }
 }
 // Run one part of a room's update. If it throws, the error is logged (at most every 10 s per part) and the rest of the
@@ -1107,14 +1120,17 @@ function tick() {
 const partErrAt = {};
 const TEST_BREAK = process.env.TEST_BREAK || ''; // testing only: make this part throw every tick, to prove the round still ends
 function part(name, fn) {
+  const t0 = PROF ? performance.now() : 0;
   try { if (name === TEST_BREAK) throw new Error('test break'); fn(); } catch (err) {
     const now = Date.now();
     if (now - (partErrAt[name] || 0) > 10000) { partErrAt[name] = now; console.error(`error in ${name} (round ${G.round}, ${G.mode}):`, err && err.stack ? err.stack.split('\n').slice(0, 5).join(' | ') : err); }
   }
+  if (PROF) PART_MS[name] = (PART_MS[name] || 0) + performance.now() - t0;
 }
 function tickRoom(now, dt) {
   if (G.phase === 'playing') {
     const live = now >= G.warmUntil;
+    const tb = PROF ? performance.now() : 0;
     for (const e of [...G.ents.values()]) {
       if (!e.alive) { if (now >= e.respawnAt) respawn(e); continue; }
       if (e.bot) {
@@ -1125,6 +1141,7 @@ function tickRoom(now, dt) {
         if (e.rgDirty && now - (e.rgAt || 0) > 400) { e.rgAt = now; sendRg(e); }
       }
     }
+    if (PROF) PART_MS.bots = (PART_MS.bots || 0) + performance.now() - tb;
     if (G.elem && live) part('hazards', () => Hz.tickHazards(G, now, elemApi)); // weather, gushing hydrants, hazards set off by blasts
     if (G.elem) part('elements', () => Elem.tickElements(G, now, elemApi)); // fire, water and ice (a few times a second)
     part('destruct', () => flushDestruct(G, now, destructApi)); // send what got broken this tick, land what has been falling

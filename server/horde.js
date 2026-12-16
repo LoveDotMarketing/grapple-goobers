@@ -393,7 +393,8 @@ export function updateHorde(G, dt, now, live, api) {
     if (openPortal(G, type, now, 0, api)) H.toSpawn--;
   }
 
-  if (now >= H.flowAt || H.nav !== nav) { H.flowAt = now + FLOW_EVERY; buildFlow(G); }
+  // (H.nav was never set before, so this rebuilt the whole route map every tick, 30 times a second: half the server's work in the final)
+  if (now >= H.flowAt || H.nav !== nav) { H.flowAt = now + FLOW_EVERY; H.nav = nav; buildFlow(G); }
   const shock = now >= H.shockAt; if (shock) H.shockAt = now + 500; // Shocking elites zap twice a second
 
   H.api = api;

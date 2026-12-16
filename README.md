@@ -215,7 +215,7 @@ How fast you are going matters in a fight. The **speed meter** under the crossha
 enough (normally 17 m/s: a grapple zip or swing, a Zoom Dash, a long fall).
 
 - **Smash:** at smash speed you go straight through walls, props, roofs and floors (never the ground, bedrock, or what a
-  collectible stands on). Each smash costs some health (10 normally) and a fifth of your speed, so you can chain a few.
+  collectible stands on). Smashing never costs you health, only a fifth of your speed, so you can chain a few.
 - **Ram:** run into a gremlin, a giant or (in a fight between Goobers) another Goober at smash speed and you hurt it - the faster,
   the harder - and launch it the way you were going. Giants are too heavy to launch.
 - **Launch:** launched Goobers fly fast enough to smash through walls and props, and slammed into the ground they leave a crater.
@@ -227,17 +227,16 @@ What changes it (rogue-like):
 | Item | Effect on speed and smashing |
 | --- | --- |
 | 🏃 Speedster | Smash at 3 m/s less (5 upgraded), rams 30% harder, grapple pulls 10% harder |
-| 🛡️ Bruiser | Smashing costs half the health (a quarter upgraded), rams 40% harder |
-| 🛡️ Thick Skin | Each stack: smashing costs 25% less health |
+| 🛡️ Bruiser | Rams 40% harder |
 | 👟 Zoomy Legs | Each stack: smash at 1 m/s less (and run 12% faster) |
 | 🏎️ Momentum | Each stack: smash at 1.5 m/s less, rams 40% harder |
-| 🐏 Battering Ram (new augment) | Smashing costs no health; every smash or ram knocks out a shockwave (30 damage within 4 m, +15 a stack); rams 30% harder |
+| 🐏 Battering Ram (new augment) | Every smash or ram knocks out a shockwave (30 damage within 4 m, +15 a stack); rams 30% harder |
 | 💨 Slipstream (new power) | +8% top speed and +12% grapple pull a stack, smash at 1.5 m/s less, and smashing no longer slows you down |
 
 **Gods at the end of a rogue-like match.** Round 6 makes everyone a ⚡ **DEMIGOD**: 20% faster, 30% higher jumps, an extra air
-jump, +40 health, 15% more damage, a stronger grapple, smash at 13 m/s for 30% of the health, rams twice as hard.
+jump, +40 health, 15% more damage, a stronger grapple, smash at 13 m/s, rams twice as hard.
 Round 7 makes everyone 👑 **ALMIGHTY**: 35% faster, 50% higher jumps, two extra air jumps, +80 health, 30% more damage,
-smash at 10 m/s for nothing, rams three times as hard. Gods glow gold.
+smash at 10 m/s, rams three times as hard. Gods glow gold.
 
 ## Fire, water and ice
 
@@ -349,6 +348,21 @@ Every 3rd round nobody fights each other. Instead a giant monster comes for you,
 - **Lost:** mini monsters crash the next round and zap everyone during the normal fight. The
   shotgun does double damage to minis, and bonking one counts as a bonk.
 - Press **K** to vote to skip a monster round. It is skipped when more than half the players agree.
+
+## Graphics settings (Esc menu)
+
+**Graphics: Auto** (the default) starts at Medium and watches how smoothly the game runs. If frames get slow (under about
+40 a second) it first draws fewer pixels, then drops a level; when things are smooth again it steps back up. The menu shows
+what it is using right now. You can also pick a fixed level:
+
+| Level | What it does |
+|---|---|
+| High | Full resolution (up to 1.5x on sharp screens), sharp soft shadows, you see the whole map |
+| Medium | Normal resolution, lighter shadows redrawn every other frame, view distance 420 m |
+| Low (fastest) | 70% resolution, no shadows, no outlines, no edge smoothing (from the next page load), fewer particles and less rain or snow, view distance 230 m |
+
+Always on: the map is drawn in chunks so only what is in view is drawn, far-away pickups show just their light beam,
+gremlins past the fog are not drawn, and only live particles are drawn.
 
 ## Saved maps
 
